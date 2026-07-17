@@ -238,6 +238,7 @@ class FlowDef(SFModel):
 
     stage: str
     title: str | None = None
+    order: int = 100  # pipeline position for dashboard/summary sorting
     group_order: list[str]
     group_docs: dict[str, str] = Field(default_factory=dict)
     inputs: dict[str, InputSpec] = Field(default_factory=dict)
@@ -277,9 +278,16 @@ class LibraryCorner(SFModel):
     name: str = "typical"
     search_paths: list[str] = Field(default_factory=list)
     timing_libs: list[str] = Field(default_factory=list)
+    # Cadence / LEF-based physical views
     lef_files: list[str] = Field(default_factory=list)
     tech_lef: str | None = None
     qrc_tech: str | None = None
+    # Synopsys NDM / Fusion Compiler physical views
+    ndm_ref_libs: list[str] = Field(default_factory=list)
+    tech_file: str | None = None  # create_lib -technology <tf>
+    tluplus_max: str | None = None  # read_parasitic_tech -tlup ... (worst RC / -late_spec)
+    tluplus_min: str | None = None  # read_parasitic_tech -tlup ... (best RC / -early_spec)
+    tluplus_map: str | None = None  # shared -layermap
 
 
 class DesignCore(SFModel):
@@ -290,6 +298,7 @@ class DesignCore(SFModel):
     include_dirs: list[str] = Field(default_factory=list)
     defines: dict[str, str] = Field(default_factory=dict)
     sdc_files: list[str] = Field(default_factory=list)
+    upf_files: list[str] = Field(default_factory=list)  # UPF power intent (load_upf)
 
 
 class StageChoice(SFModel):

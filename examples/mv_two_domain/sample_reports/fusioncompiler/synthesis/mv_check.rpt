@@ -1,0 +1,13 @@
+Report : check_mv_design
+Design : mv_top
+---------- Power domain rule ----------
+No errors or warnings.
+---------- Supply set rule -----------
+No errors or warnings.
+---------- Supply net rule -----------
+No errors or warnings.
+----------- Isolation cell rule -----------
+No errors or warnings.
+----------- Level shifter rule -----------
+No errors or warnings.
+Information: Total 0 MV-080 violations. (MV-080)

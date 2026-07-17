@@ -16,11 +16,19 @@ design:
 vars:
   # Point this at your PDK installation; referenced as ${PDK} below.
   PDK: /pdks/example
+  # Fusion Compiler NDM design library (block handoff). Needed for FC previews.
+  DESIGN_LIB: ./work/counter.nlib
 
 libraries:
   - name: typical
     search_paths: ["${PDK}/lib"]
     timing_libs: [typical.lib]
+    # Synopsys NDM / Fusion Compiler collateral (placeholder paths)
+    ndm_ref_libs: ["${PDK}/ndm/stdcells.ndm"]
+    tech_file: "${PDK}/tech/example.tf"
+    tluplus_max: "${PDK}/rc/max.tluplus"
+    tluplus_min: "${PDK}/rc/min.tluplus"
+    tluplus_map: "${PDK}/rc/layers.map"
 
 flow:
   synthesis:

@@ -9,6 +9,7 @@
 # ============================================================================
 stage: synthesis
 title: "Synthesis — RTL to mapped netlist"
+order: 10
 
 # Coarse intent groups, in emission order. All reads are ONE group; all writes
 # are ONE group; all reports are ONE group.
@@ -28,8 +29,17 @@ inputs:
   rtl_files: { from: design.rtl_files, required: true }
   sdc_files: { from: design.sdc_files }
   include_dirs: { from: design.include_dirs }
-  timing_libs: { from: "libraries[0].timing_libs", required: true }
+  # DC/Genus timing libs (.db) — NOT required: Fusion Compiler uses NDM instead.
+  timing_libs: { from: "libraries[0].timing_libs" }
   lib_search_paths: { from: "libraries[0].search_paths" }
+  upf_files: { from: design.upf_files } # UPF power intent (Fusion Compiler MV)
+  # Fusion Compiler NDM collateral + block handoff (unused by Genus/DC)
+  design_lib: { from: vars.DESIGN_LIB }
+  ndm_ref_libs: { from: "libraries[0].ndm_ref_libs" }
+  tech_file: { from: "libraries[0].tech_file" }
+  tluplus_max: { from: "libraries[0].tluplus_max" }
+  tluplus_min: { from: "libraries[0].tluplus_min" }
+  tluplus_map: { from: "libraries[0].tluplus_map" }
 
 # User-tunable slots. `level` drives what juniors see (guided < standard < expert).
 params:
@@ -44,6 +54,11 @@ params:
     default: 10
     level: standard
     doc: "Number of worst paths in the timing report"
+  block_out:
+    type: string
+    default: synth
+    level: expert
+    doc: "Fusion Compiler block label saved after synthesis (block handoff)"
 
 # Report products (rpt.* slots). Paths are baked into generated scripts.
 reports:
@@ -51,6 +66,9 @@ reports:
   area: { slot: rpt.area, default: "reports/area.rpt" }
   power: { slot: rpt.power, default: "reports/power.rpt" }
   qor: { slot: rpt.qor, default: "reports/qor.rpt" }
+  # Fusion Compiler-specific reports (report_global_timing / check_mv_design)
+  global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }
+  mv_check: { slot: rpt.mv_check, default: "reports/mv_check.rpt" }
 
 # Stage products (out.* slots) — consumed by the next stage (floorplan).
 outputs:

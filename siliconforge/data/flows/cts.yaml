@@ -1,0 +1,61 @@
+# ============================================================================
+# SiliconForge flow: CLOCK TREE SYNTHESIS (tool-agnostic)
+# ----------------------------------------------------------------------------
+# Opens the placed block, builds + routes the clock trees, optimizes, then
+# reports clock QoR (skew/latency) and timing on propagated clocks.
+# ============================================================================
+stage: cts
+title: "Clock Tree Synthesis — clock_opt"
+order: 40
+
+group_order: [open, cts, report, save]
+group_docs:
+  open: "Open the placed block"
+  cts: "Synthesize, route and optimize the clock trees"
+  report: "Clock QoR (skew/latency) and propagated-clock timing"
+  save: "Save the post-CTS block"
+
+inputs:
+  top: { from: design.top, required: true }
+  design_lib: { from: vars.DESIGN_LIB, required: true }
+  upf_files: { from: design.upf_files }
+
+params:
+  block_in:
+    type: string
+    default: place
+    level: expert
+    doc: "Block label to open (produced by placement)"
+  block_out:
+    type: string
+    default: cts
+    level: expert
+    doc: "Block label to save after CTS"
+  target_skew_ns:
+    type: float
+    default: 0.10
+    level: guided
+    doc: "Target global clock skew (ns) for clock_opt"
+
+reports:
+  global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }
+  clock_qor: { slot: rpt.clock_qor, default: "reports/clock_qor.rpt" }
+
+knowledge:
+  rationale:
+    cts: "clock_opt = build_clock -> route_clock -> final_opto; set router/NDR options BEFORE it (final_opto global-routes once)."
+  gates:
+    - id: cts_skew
+      metric: clock_skew_ns
+      check: "<= 0.15"
+      on_fail: warn
+      message: "Global clock skew above target — revisit CTS constraints / clock NDRs."
+    - id: cts_timing
+      metric: worst_slack_ns
+      check: ">= 0"
+      on_fail: warn
+      message: "Setup timing negative after CTS on propagated clocks."
+  decisions:
+    - when: "clock_skew_ns > 0.15"
+      suggest: "Tighten clock_opt skew target, add clock NDRs/shielding, or balance with multisource/H-tree for large fanout."
+      tags: [clock]

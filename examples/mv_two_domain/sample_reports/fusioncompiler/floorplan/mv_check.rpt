@@ -1,0 +1,13 @@
+Report : check_mv_design
+Design : mv_top
+---------- Power domain rule ----------
+No errors or warnings.
+---------- Voltage area rule -----------
+No errors or warnings.
+----------- Isolation cell rule -----------
+No errors or warnings.
+----------- Level shifter rule -----------
+No errors or warnings.
+----------- PG connectivity rule -----------
+No errors or warnings.
+Information: Total 0 MV-080 violations. (MV-080)

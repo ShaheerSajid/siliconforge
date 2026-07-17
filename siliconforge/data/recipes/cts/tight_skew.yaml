@@ -1,0 +1,5 @@
+recipe: tight_skew
+stage: cts
+note: "Aggressive skew target for high-frequency clocks."
+params:
+  target_skew_ns: 0.05

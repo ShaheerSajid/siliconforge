@@ -84,12 +84,13 @@ def create_app(project_dir: str | Path = ".") -> FastAPI:
         for run in runs:  # newest first
             latest_by_stage.setdefault(run["stage"], run)
         stages = []
-        for flow in project.flows():
+        for flow in sorted(project.flows(), key=lambda f: (f.order, f.stage)):
             choice = project.design.flow.get(flow.stage)
             stages.append(
                 {
                     "stage": flow.stage,
                     "title": flow.title,
+                    "order": flow.order,
                     "groups": flow.group_order,
                     "tool": choice.tool if choice else None,
                     "recipe": choice.recipe if choice else None,

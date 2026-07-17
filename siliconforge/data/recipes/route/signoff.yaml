@@ -1,0 +1,4 @@
+recipe: signoff
+stage: route
+note: "Full route + post-route opt + in-design signoff DRC, then GDS/DEF/Verilog hand-off."
+params: {}

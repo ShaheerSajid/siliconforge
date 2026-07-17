@@ -1,0 +1,74 @@
+# ============================================================================
+# SiliconForge flow: PLACEMENT (tool-agnostic)
+# ----------------------------------------------------------------------------
+# Opens the floorplan block, runs placement + optimization, checks timing and
+# congestion. Multivoltage: secondary-PG-aware legalization.
+# ============================================================================
+stage: place
+title: "Placement — place_opt + optimization"
+order: 30
+
+group_order: [open, place, mv, report, save]
+group_docs:
+  open: "Open the floorplan block"
+  place: "Place and optimize standard cells"
+  mv: "Secondary-PG-aware legalization for multivoltage"
+  report: "Timing, congestion and utilization"
+  save: "Save the placed block"
+
+inputs:
+  top: { from: design.top, required: true }
+  design_lib: { from: vars.DESIGN_LIB, required: true }
+  upf_files: { from: design.upf_files }
+
+params:
+  block_in:
+    type: string
+    default: floorplan
+    level: expert
+    doc: "Block label to open (produced by floorplan)"
+  block_out:
+    type: string
+    default: place
+    level: expert
+    doc: "Block label to save after placement"
+  congestion_effort:
+    type: enum
+    values: [low, medium, high]
+    default: medium
+    level: guided
+    doc: "Placement congestion-removal effort"
+  trial_clock_tree:
+    type: bool
+    default: false
+    level: expert
+    doc: "Build a trial clock tree during place_opt (propagated clocks)"
+
+reports:
+  global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }
+  qor: { slot: rpt.qor, default: "reports/qor.rpt" }
+  congestion: { slot: rpt.congestion, default: "reports/congestion.rpt" }
+  utilization: { slot: rpt.utilization, default: "reports/utilization.rpt" }
+
+knowledge:
+  rationale:
+    place: "place_opt runs initial_place->final_opto; ideal clocks unless trial tree is on."
+    mv: "Dual-rail cells must sit near secondary straps to bound IR-drop/EM."
+  gates:
+    - id: place_timing
+      metric: worst_slack_ns
+      check: ">= 0"
+      on_fail: warn
+      message: "Setup timing negative after placement — expect CTS/route to make it worse."
+    - id: place_congestion
+      metric: congestion_overflow
+      check: "== 0"
+      on_fail: warn
+      message: "Global-route overflow after placement — routability risk downstream."
+  decisions:
+    - when: "congestion_overflow > 0"
+      suggest: "Raise congestion_effort, lower utilization in floorplan, or add placement blockages/spacing in hot spots."
+      tags: [congestion]
+    - when: "worst_slack_ns < 0"
+      suggest: "Check high-fanout nets and placement of timing-critical macros before CTS."
+      tags: [timing]

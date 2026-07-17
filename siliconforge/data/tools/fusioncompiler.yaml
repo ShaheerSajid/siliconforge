@@ -1,0 +1,243 @@
+# ============================================================================
+# SiliconForge tool definition: SYNOPSYS FUSION COMPILER
+# ----------------------------------------------------------------------------
+# One tool, RTL -> GDS: synthesis, floorplan, placement, CTS, routing.
+# Commands are grounded in the user's FC V-2023.12 manuals. Handoff is the
+# idiomatic NDM block flow: open the shared design library, open the prior
+# labeled block, run the stage, save a new labeled block.
+#
+# This whole file is editable data. Adjust command args, layers, PDK-specific
+# options, and PG strategies to your technology — in a text editor or the GUI.
+# Run a generated script with:  fc_shell -file run.tcl
+# ============================================================================
+tool: fusioncompiler
+display_name: Synopsys Fusion Compiler
+vendor: synopsys
+language: tcl
+version_note: "fc_shell, FC V-2023.12 (create_lib / compile_fusion / place_opt / clock_opt / route_auto)"
+
+formatting:
+  list_style: tcl_braces # {a b c}
+
+script:
+  epilogue: [exit] # fc_shell -file exits after the script
+
+stages:
+  # ------------------------------------------------------------------ SYNTH
+  synthesis:
+    groups:
+      setup:
+        - id: create_lib
+          cmd: create_lib
+          args: ["{design_lib}", "-ref_libs", "{ndm_ref_libs}", "-technology", "{tech_file}"]
+          when: "{design_lib}"
+          note: "Create the NDM design library with its reference libraries + tech file"
+        - id: tlup_max
+          cmd: read_parasitic_tech
+          args: ["-tlup", "{tluplus_max}", "-layermap", "{tluplus_map}", "-name", "maxpara"]
+          when: "{tluplus_max}"
+        - id: tlup_min
+          cmd: read_parasitic_tech
+          args: ["-tlup", "{tluplus_min}", "-layermap", "{tluplus_map}", "-name", "minpara"]
+          when: "{tluplus_min}"
+        - id: tlup_assoc
+          cmd: set_parasitic_parameters
+          args: ["-late_spec", "maxpara", "-early_spec", "minpara"]
+          when: "{tluplus_max}"
+      read:
+        - cmd: analyze
+          args: ["-format", "sverilog", "{rtl_files}"]
+          note: "SystemVerilog; use -format verilog / vhdl for other sources"
+      elaborate:
+        - { cmd: elaborate, args: ["{top}"] }
+        - { cmd: set_top_module, args: ["{top}"] }
+      constrain:
+        - id: load_upf
+          cmd: load_upf
+          args: ["{item}"]
+          foreach: upf_files
+          when: "{upf_files}"
+          note: "Load UPF power intent (there is no read_upf in FC)"
+        - { cmd: commit_upf, when: "{upf_files}" }
+        - id: read_sdc
+          cmd: read_sdc
+          args: ["{item}"]
+          foreach: sdc_files
+          when: "{sdc_files}"
+      compile:
+        - cmd: compile_fusion
+          note: "Runs initial_map -> final_opto; add -from/-to to stage it"
+      report:
+        - { cmd: report_qor, args: [">", "{rpt.qor}"] }
+        - { cmd: report_global_timing, args: [">", "{rpt.global_timing}"] }
+        - { cmd: report_area, args: [">", "{rpt.area}"] }
+        - { cmd: report_power, args: [">", "{rpt.power}"] }
+        - id: mv_check
+          cmd: check_mv_design
+          args: [">", "{rpt.mv_check}"]
+          when: "{upf_files}"
+      write:
+        - { cmd: save_block, args: ["-label", "{block_out}"] }
+        - { cmd: save_lib }
+
+  # -------------------------------------------------------------- FLOORPLAN
+  floorplan:
+    groups:
+      open:
+        - { cmd: open_lib, args: ["{design_lib}"] }
+        - { cmd: open_block, args: ["{top}:{block_in}"] }
+        - { cmd: commit_upf, when: "{upf_files}" }
+      init:
+        - cmd: initialize_floorplan
+          args: ["-core_utilization", "{core_utilization}", "-core_offset", "{core_offset}"]
+        - { cmd: place_pins, note: "Place top-level port pins (add -ports/-self as needed)" }
+      mv:
+        - id: voltage_area
+          cmd: create_voltage_area
+          args: ["-power_domains", "{item}"]
+          foreach: voltage_areas
+          when: "{voltage_areas}"
+          note: "One voltage area per switchable/always-on power domain (from UPF)"
+      powerplan:
+        - { cmd: create_net, args: ["-power", "VDD"] }
+        - { cmd: create_net, args: ["-ground", "VSS"] }
+        - { cmd: connect_pg_net, args: ["-automatic"] }
+        - cmd: compile_pg
+          note: "Build the PG mesh from your PG strategies — define ring/mesh/rail patterns per PDK"
+      report:
+        - { cmd: report_design, args: [">", "{rpt.design}"] }
+        - { cmd: report_utilization, args: [">", "{rpt.utilization}"] }
+        - { cmd: check_pg_connectivity, args: [">", "{rpt.pg}"] }
+        - { cmd: check_mv_design, args: [">", "{rpt.mv_check}"], when: "{upf_files}" }
+      save:
+        - { cmd: save_block, args: ["-label", "{block_out}"] }
+        - { cmd: save_lib }
+
+  # ------------------------------------------------------------------ PLACE
+  place:
+    groups:
+      open:
+        - { cmd: open_lib, args: ["{design_lib}"] }
+        - { cmd: open_block, args: ["{top}:{block_in}"] }
+        - { cmd: commit_upf, when: "{upf_files}" }
+      place:
+        - id: advanced_legalizer
+          cmd: set_app_options
+          args: ["-name", "place.legalize.enable_advanced_legalizer", "-value", "true"]
+          when: "{upf_files}"
+          note: "Advanced legalizer for secondary-PG-aware (multivoltage) placement"
+        - id: trial_clock
+          cmd: set_app_options
+          args: ["-name", "place_opt.flow.trial_clock_tree", "-value", "{trial_clock_tree}"]
+          when: "{trial_clock_tree}"
+        - id: congestion
+          cmd: set_app_options
+          args: ["-name", "place.coarse.congestion_effort", "-value", "{congestion_effort}"]
+          note: "Congestion effort — verify the app-option name for your FC version"
+        - { cmd: place_opt }
+      mv:
+        - id: derive_secpg
+          cmd: derive_secondary_pg_placement_constraints
+          args: ["-layers", "{M1 M2}"]
+          when: "{upf_files}"
+          note: "Derive secondary-PG regions so always-on dual-rail cells sit near straps"
+        - { cmd: commit_secondary_pg_placement_constraints, when: "{upf_files}" }
+      report:
+        - { cmd: report_global_timing, args: [">", "{rpt.global_timing}"] }
+        - { cmd: report_qor, args: [">", "{rpt.qor}"] }
+        - { cmd: report_congestion, args: [">", "{rpt.congestion}"] }
+        - { cmd: report_utilization, args: [">", "{rpt.utilization}"] }
+      save:
+        - { cmd: save_block, args: ["-label", "{block_out}"] }
+        - { cmd: save_lib }
+
+  # -------------------------------------------------------------------- CTS
+  cts:
+    groups:
+      open:
+        - { cmd: open_lib, args: ["{design_lib}"] }
+        - { cmd: open_block, args: ["{top}:{block_in}"] }
+        - { cmd: commit_upf, when: "{upf_files}" }
+      cts:
+        - id: skew_target
+          cmd: set_app_options
+          args: ["-name", "cts.common.global_target_skew", "-value", "{target_skew_ns}"]
+          note: "Target skew — verify the app-option name for your FC version"
+        - { cmd: clock_opt, note: "build_clock -> route_clock -> final_opto" }
+        - { cmd: compute_clock_latency }
+      report:
+        - { cmd: report_clock_qor, args: ["-type", "summary", ">", "{rpt.clock_qor}"] }
+        - { cmd: report_global_timing, args: [">", "{rpt.global_timing}"] }
+      save:
+        - { cmd: save_block, args: ["-label", "{block_out}"] }
+        - { cmd: save_lib }
+
+  # ------------------------------------------------------------------ ROUTE
+  route:
+    groups:
+      open:
+        - { cmd: open_lib, args: ["{design_lib}"] }
+        - { cmd: open_block, args: ["{top}:{block_in}"] }
+        - { cmd: commit_upf, when: "{upf_files}" }
+      route:
+        - { cmd: route_auto }
+        - { cmd: check_legality }
+        - { cmd: compute_clock_latency }
+        - { cmd: route_opt }
+        - { cmd: route_opt, note: "Second pass for convergence (re-extracts, fixes setup/hold/DRC)" }
+      finish:
+        - { cmd: create_tap_cells, note: "Well taps — supply the PDK rule/cell" }
+        - { cmd: insert_metal_filler, note: "Filler / metal fill" }
+        - { cmd: signoff_check_drc, note: "In-design signoff DRC (IC Validator)" }
+      report:
+        - { cmd: report_global_timing, args: [">", "{rpt.global_timing}"] }
+        - { cmd: report_qor, args: [">", "{rpt.qor}"] }
+        - { cmd: report_congestion, args: [">", "{rpt.congestion}"] }
+        - { cmd: check_routes, args: [">", "{rpt.drc}"] }
+      write:
+        - { cmd: save_block, args: ["-label", "{block_out}"] }
+        - { cmd: save_lib }
+        - { cmd: write_verilog, args: ["-hierarchy", "all", "{out.netlist}"] }
+        - { cmd: write_def, args: ["-version", "5.8", "{out.def}"] }
+        - { cmd: write_gds, args: ["{out.gds}"] }
+        - { cmd: write_sdc, args: ["{out.sdc}"] }
+        - { cmd: save_upf, args: ["{out.upf}"], when: "{upf_files}" }
+
+# ---------------------------------------------------------------------------
+# Metric extraction — canonical name <- report slot / regex (first capture = value).
+# Formats are from the FC V-2023.12 Timing/Data-Model manuals (report_global_timing,
+# report_qor, report_congestion) or the authored sample reports (clock/DRC).
+# ---------------------------------------------------------------------------
+metrics:
+  worst_slack_ns:
+    from: rpt.global_timing
+    pattern: '^WNS\s+(-?[\d.]+)' # first match = setup WNS (Total column)
+    unit: ns
+  tns_ns:
+    from: rpt.global_timing
+    pattern: '^TNS\s+(-?[\d.]+)'
+    unit: ns
+  violating_paths:
+    from: rpt.qor
+    pattern: 'No\. of Violating Paths:\s+(\d+)'
+  cell_area_um2:
+    from: rpt.qor
+    pattern: 'Design Area:\s+([\d.]+)'
+    unit: um2
+  total_power_mw:
+    from: rpt.power
+    pattern: 'Total Dynamic Power\s*=\s*([\d.eE+-]+)'
+    unit: mW
+  congestion_overflow:
+    from: rpt.congestion
+    pattern: 'Both Dirs\s*\|\s*(\d+)' # report_congestion summary, total overflow
+  clock_skew_ns:
+    from: rpt.clock_qor
+    pattern: 'Global Skew\s*:\s*([\d.]+)'
+    unit: ns
+  mv_violations:
+    from: rpt.mv_check
+    pattern: 'Information:\s+Total\s+(\d+)\s+MV-\d+\s+violations' # check_mv_design (MV-080)
+  drc_violations:
+    from: rpt.drc
+    pattern: 'Total violations\s*:\s*(\d+)' # check_routes summary

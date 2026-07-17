@@ -1,0 +1,74 @@
+# ============================================================================
+# SiliconForge flow: FLOORPLAN (tool-agnostic)
+# ----------------------------------------------------------------------------
+# First physical stage. Opens the synthesized block, initializes the die/core,
+# creates multivoltage voltage areas, and builds the PG network.
+# Tool-agnostic: Fusion Compiler maps it today; Innovus could map the same groups.
+# ============================================================================
+stage: floorplan
+title: "Floorplan — die/core, voltage areas, power grid"
+order: 20
+
+group_order: [open, init, mv, powerplan, report, save]
+group_docs:
+  open: "Open the block handed off from synthesis"
+  init: "Initialize die/core area and pins"
+  mv: "Create voltage areas / power domains from UPF"
+  powerplan: "Build the power (PG) network"
+  report: "Floorplan, utilization, PG and multivoltage checks"
+  save: "Save the floorplan block"
+
+# Block-based handoff: the shared NDM library + labeled blocks, not files.
+inputs:
+  top: { from: design.top, required: true }
+  design_lib: { from: vars.DESIGN_LIB, required: true }
+  upf_files: { from: design.upf_files }
+
+params:
+  block_in:
+    type: string
+    default: synth
+    level: expert
+    doc: "Block label to open (produced by synthesis)"
+  block_out:
+    type: string
+    default: floorplan
+    level: expert
+    doc: "Block label to save after floorplanning"
+  core_utilization:
+    type: float
+    default: 0.7
+    level: guided
+    doc: "Target core utilization for initialize_floorplan (0-1)"
+  core_offset:
+    type: float
+    default: 10.0
+    level: standard
+    doc: "Core-to-die offset in microns"
+  voltage_areas:
+    type: list
+    default: []
+    level: expert
+    doc: "Power domains that get a dedicated voltage area (multivoltage)"
+
+reports:
+  design: { slot: rpt.design, default: "reports/design.rpt" }
+  utilization: { slot: rpt.utilization, default: "reports/utilization.rpt" }
+  pg: { slot: rpt.pg, default: "reports/pg_check.rpt" }
+  mv_check: { slot: rpt.mv_check, default: "reports/mv_check.rpt" }
+
+knowledge:
+  rationale:
+    init: "Utilization sets area; too high starves routing. Leave headroom for CTS/route."
+    mv: "Voltage areas fix where each power domain's cells may be placed — before PG."
+    powerplan: "Build PG before placement so standard cells land on their rails."
+  gates:
+    - id: mv_clean
+      metric: mv_violations
+      check: "== 0"
+      on_fail: stop
+      message: "check_mv_design reports violations — missing level shifters/isolation or PG issues."
+  decisions:
+    - when: "mv_violations > 0"
+      suggest: "Run fix_mv_design, or add the missing level-shifter/isolation strategies to the UPF and re-commit."
+      tags: [multivoltage]

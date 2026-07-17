@@ -1,0 +1,6 @@
+recipe: balanced
+stage: place
+note: "Default placement effort, ideal clocks."
+params:
+  congestion_effort: medium
+  trial_clock_tree: false

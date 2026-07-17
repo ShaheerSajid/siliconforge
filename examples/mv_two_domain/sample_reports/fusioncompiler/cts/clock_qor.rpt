@@ -1,0 +1,11 @@
+****************************************
+Report : clock_qor
+        -type summary
+Design : mv_top
+****************************************
+
+Clock: clk
+  Sinks       : 16
+  Max Latency : 1.204
+  Global Skew : 0.086
+  DRC Count   : 0

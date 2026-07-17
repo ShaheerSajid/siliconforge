@@ -1,0 +1,72 @@
+# ============================================================================
+# SiliconForge flow: ROUTING (tool-agnostic)
+# ----------------------------------------------------------------------------
+# Opens the post-CTS block, routes (global/track/detail), post-route optimizes,
+# finishes the chip (taps/fill/signoff DRC), and writes GDS/DEF/Verilog for
+# signoff hand-off.
+# ============================================================================
+stage: route
+title: "Routing — route_auto + post-route opt + finish"
+order: 50
+
+group_order: [open, route, finish, report, write]
+group_docs:
+  open: "Open the post-CTS block"
+  route: "Global/track/detail routing and post-route optimization"
+  finish: "Taps, fill and in-design signoff DRC"
+  report: "Timing, congestion and DRC results"
+  write: "Write GDS/DEF/Verilog for signoff hand-off"
+
+inputs:
+  top: { from: design.top, required: true }
+  design_lib: { from: vars.DESIGN_LIB, required: true }
+  upf_files: { from: design.upf_files }
+
+params:
+  block_in:
+    type: string
+    default: cts
+    level: expert
+    doc: "Block label to open (produced by CTS)"
+  block_out:
+    type: string
+    default: route
+    level: expert
+    doc: "Block label to save after routing"
+
+reports:
+  global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }
+  qor: { slot: rpt.qor, default: "reports/qor.rpt" }
+  congestion: { slot: rpt.congestion, default: "reports/congestion.rpt" }
+  drc: { slot: rpt.drc, default: "reports/route_drc.rpt" }
+
+outputs:
+  netlist: { slot: out.netlist, default: "outputs/{top}.routed.v" }
+  def: { slot: out.def, default: "outputs/{top}.routed.def" }
+  gds: { slot: out.gds, default: "outputs/{top}.gds" }
+  sdc: { slot: out.sdc, default: "outputs/{top}.routed.sdc" }
+  upf: { slot: out.upf, default: "outputs/{top}.out.upf" }
+
+knowledge:
+  rationale:
+    route: "route_opt is run twice for convergence; it re-extracts and fixes setup/hold/DRC."
+    finish: "Insert taps/fill and run in-design signoff DRC before writing GDS."
+    write: "GDS/DEF/Verilog + UPF are the signoff hand-off (PrimeTime/StarRC/ICV)."
+  gates:
+    - id: route_drc
+      metric: drc_violations
+      check: "== 0"
+      on_fail: stop
+      message: "Routing/DRC violations remain — do not tape out; fix before signoff."
+    - id: route_timing
+      metric: worst_slack_ns
+      check: ">= 0"
+      on_fail: warn
+      message: "Setup timing negative after routing — needs ECO or another route_opt pass."
+  decisions:
+    - when: "drc_violations > 0"
+      suggest: "Run route_detail -incremental / route_eco on the violating nets; check pin access and via rules."
+      tags: [drc]
+    - when: "worst_slack_ns < 0"
+      suggest: "Run an extra route_opt pass (PBA), then a timing ECO; verify clock latency was recomputed."
+      tags: [timing]

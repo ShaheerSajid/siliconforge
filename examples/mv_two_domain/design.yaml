@@ -1,0 +1,56 @@
+# ============================================================================
+# SiliconForge project: mv_two_domain (full Fusion Compiler RTL->GDS + UPF)
+# ----------------------------------------------------------------------------
+# Exercises the whole Synopsys implementation side: FC for synthesis through
+# routing, with multivoltage power intent (UPF) woven through every stage.
+# Physical collateral paths are ${PDK} placeholders — point them at a real PDK
+# (e.g. SAED32) to actually build.
+# ============================================================================
+design:
+  name: mv_top_soc
+  top: mv_top
+  rtl_language: systemverilog
+  rtl_files:
+    - rtl/mv_top.sv
+  sdc_files:
+    - constraints/mv_top.sdc
+  upf_files:
+    - upf/mv_top.upf
+
+vars:
+  PDK: /pdks/example
+  DESIGN_LIB: ./work/mv_top.nlib # shared NDM library for the block handoff
+
+libraries:
+  - name: typical
+    search_paths: ["${PDK}/lib"]
+    timing_libs: [typical.lib]
+    ndm_ref_libs:
+      - "${PDK}/ndm/stdcells.ndm"
+      - "${PDK}/ndm/mv_cells.ndm" # level shifters / isolation / always-on cells
+    tech_file: "${PDK}/tech/example.tf"
+    tluplus_max: "${PDK}/rc/max.tluplus"
+    tluplus_min: "${PDK}/rc/min.tluplus"
+    tluplus_map: "${PDK}/rc/layers.map"
+
+# Whole flow on Fusion Compiler; blocks hand off synth -> route via labels.
+flow:
+  synthesis:
+    tool: fusioncompiler
+    recipe: balanced
+  floorplan:
+    tool: fusioncompiler
+    recipe: balanced
+    overrides:
+      voltage_areas: [PD_SW] # give the switchable domain its own voltage area
+  place:
+    tool: fusioncompiler
+    recipe: balanced
+  cts:
+    tool: fusioncompiler
+    recipe: balanced
+  route:
+    tool: fusioncompiler
+    recipe: signoff
+
+runs_dir: runs

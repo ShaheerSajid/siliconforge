@@ -71,14 +71,16 @@ def test_metric_pattern_must_have_capture_group() -> None:
 
 
 def test_missing_required_values_listed_together(project: Project) -> None:
+    # timing_libs is no longer required (Fusion Compiler uses NDM), so aggregate
+    # over two still-required inputs instead.
     project.design.design.rtl_files = []
-    project.design.libraries[0].timing_libs = []
+    project.design.design.top = ""
     flow = project.flow("synthesis")
     choice = resolve_choice(project, "synthesis", "genus", None)
     with pytest.raises(BindError) as err:
         bind_slots(project, flow, choice, {})
     message = str(err.value)
-    assert "rtl_files" in message and "timing_libs" in message  # one aggregated report
+    assert "rtl_files" in message and "top" in message  # one aggregated report
 
 
 def test_unknown_override_names_valid_params(project: Project) -> None:

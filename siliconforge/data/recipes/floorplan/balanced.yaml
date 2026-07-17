@@ -1,0 +1,6 @@
+recipe: balanced
+stage: floorplan
+note: "Default: moderate utilization with routing headroom."
+params:
+  core_utilization: 0.70
+  core_offset: 10.0

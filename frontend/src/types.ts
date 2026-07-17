@@ -135,6 +135,7 @@ export interface IngestResult {
 export interface StageStatus {
   stage: string;
   title?: string | null;
+  order: number;
   groups: string[];
   tool: string | null;
   recipe: string | null;
@@ -151,6 +152,7 @@ export interface Summary {
     include_dirs: string[];
     defines: Record<string, string>;
     sdc_files: string[];
+    upf_files: string[];
   };
   vars: Record<string, string>;
   stages: StageStatus[];

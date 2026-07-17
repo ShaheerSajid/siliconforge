@@ -1,0 +1,6 @@
+recipe: high_effort
+stage: place
+note: "Fight congestion and build a trial clock tree for tighter pre-CTS timing."
+params:
+  congestion_effort: high
+  trial_clock_tree: true

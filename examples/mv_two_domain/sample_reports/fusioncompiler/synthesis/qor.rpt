@@ -1,0 +1,25 @@
+****************************************
+Report : qor
+Design : mv_top
+****************************************
+
+Scenario           'wc_scenario'
+Timing Path Group  'clk'
+----------------------------------------
+Critical Path Slack:               0.061
+Total Negative Slack:              0.000
+No. of Violating Paths:               0
+----------------------------------------
+
+Cell Count
+----------------------------------------
+Leaf Cell Count:                    142
+----------------------------------------
+
+Area
+----------------------------------------
+Combinational Area:            12480.00
+Noncombinational Area:          6050.00
+----------------------------------------
+Cell Area:                     18530.00
+Design Area:                   18530.00

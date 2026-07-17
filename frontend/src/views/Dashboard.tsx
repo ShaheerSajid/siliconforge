@@ -4,7 +4,9 @@ import { Fragment } from "react";
 import { useExpertise } from "../expertise";
 import type { StageStatus, Summary } from "../types";
 
-const PLANNED_STAGES = ["floorplan", "place", "cts", "route", "signoff"];
+// Canonical RTL-to-GDS pipeline. Stages that have a flow (from the API) render
+// as real cards; the rest show as greyed "planned" cards — no double-listing.
+const FULL_PIPELINE = ["synthesis", "floorplan", "place", "cts", "route", "signoff"];
 
 function statusClass(s: StageStatus): string {
   if (!s.configured) return "status-idle";
@@ -48,6 +50,13 @@ export default function Dashboard({
     .filter((r) => r !== null)
     .sort((a, b) => (a!.created < b!.created ? 1 : -1))[0];
 
+  const implementedNames = new Set(summary.stages.map((s) => s.stage));
+  const plannedNames = FULL_PIPELINE.filter((n) => !implementedNames.has(n));
+  const cards: Array<{ kind: "real"; s: StageStatus } | { kind: "planned"; name: string }> = [
+    ...summary.stages.map((s) => ({ kind: "real" as const, s })),
+    ...plannedNames.map((name) => ({ kind: "planned" as const, name })),
+  ];
+
   return (
     <div>
       <h2 className="page-title">RTL → GDS flow</h2>
@@ -61,34 +70,32 @@ export default function Dashboard({
       )}
 
       <div className="pipeline">
-        {summary.stages.map((s) => (
-          <Fragment key={s.stage}>
-            <div
-              className="stage-card"
-              onClick={() => openStage(s.stage)}
-              title={s.title ?? s.stage}
-            >
-              <span className={`status-dot ${statusClass(s)}`} />
-              <h3>{s.stage}</h3>
-              <div className="tool">{s.tool ?? "—"}</div>
-              <div className="dim" style={{ fontSize: 11.5 }}>
-                {statusText(s)}
+        {cards.map((c, i) => (
+          <Fragment key={c.kind === "real" ? c.s.stage : c.name}>
+            {c.kind === "real" ? (
+              <div
+                className="stage-card"
+                onClick={() => openStage(c.s.stage)}
+                title={c.s.title ?? c.s.stage}
+              >
+                <span className={`status-dot ${statusClass(c.s)}`} />
+                <h3>{c.s.stage}</h3>
+                <div className="tool">{c.s.tool ?? "—"}</div>
+                <div className="dim" style={{ fontSize: 11.5 }}>
+                  {statusText(c.s)}
+                </div>
               </div>
-            </div>
-            <div className="pipe-arrow">→</div>
-          </Fragment>
-        ))}
-        {PLANNED_STAGES.map((name, i) => (
-          <Fragment key={name}>
-            <div className="stage-card unconfigured" title="Planned in a later increment">
-              <span className="status-dot status-idle" />
-              <h3>{name}</h3>
-              <div className="tool">—</div>
-              <div className="dim" style={{ fontSize: 11.5 }}>
-                planned
+            ) : (
+              <div className="stage-card unconfigured" title="Planned in a later increment">
+                <span className="status-dot status-idle" />
+                <h3>{c.name}</h3>
+                <div className="tool">—</div>
+                <div className="dim" style={{ fontSize: 11.5 }}>
+                  planned
+                </div>
               </div>
-            </div>
-            {i < PLANNED_STAGES.length - 1 && <div className="pipe-arrow">→</div>}
+            )}
+            {i < cards.length - 1 && <div className="pipe-arrow">→</div>}
           </Fragment>
         ))}
       </div>

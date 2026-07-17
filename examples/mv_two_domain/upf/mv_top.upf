@@ -1,0 +1,43 @@
+# ============================================================================
+# Illustrative UPF for mv_top (PLACEHOLDER — adjust supplies/cells to your PDK).
+# Two domains: PD_TOP (always-on) and PD_SW (switchable), with output isolation
+# and a power switch on PD_SW. Loaded by Fusion Compiler via `load_upf`.
+# ============================================================================
+set_scope .
+
+# --- Power domains ---
+create_power_domain PD_TOP
+create_power_domain PD_SW -elements {sw_data_reg}
+
+# --- Supply ports / nets ---
+create_supply_port VDD
+create_supply_port VSS
+create_supply_port VDD_SW
+
+create_supply_net VDD    -domain PD_TOP
+create_supply_net VSS    -domain PD_TOP
+create_supply_net VDD_SW -domain PD_SW
+
+connect_supply_net VDD    -ports {VDD}
+connect_supply_net VSS    -ports {VSS}
+connect_supply_net VDD_SW -ports {VDD_SW}
+
+set_domain_supply_net PD_TOP -primary_power_net VDD    -primary_ground_net VSS
+set_domain_supply_net PD_SW  -primary_power_net VDD_SW -primary_ground_net VSS
+
+# --- Power switch for the switchable domain ---
+create_power_switch sw_pd_sw -domain PD_SW \
+  -output_supply_port {vout VDD_SW} \
+  -input_supply_port  {vin  VDD} \
+  -control_port       {ctrl pwr_sw_en} \
+  -on_state           {on vin {pwr_sw_en}}
+
+# --- Isolation on PD_SW outputs (clamp 0, active-high enable) ---
+set_isolation iso_sw -domain PD_SW \
+  -isolation_power_net VDD -isolation_ground_net VSS \
+  -clamp_value 0 -applies_to outputs
+set_isolation_control iso_sw -domain PD_SW \
+  -isolation_signal iso_en -isolation_sense high -location parent
+
+# --- Level shifter strategy between domains (if voltages differ) ---
+set_level_shifter ls_sw -domain PD_SW -applies_to both -rule low_to_high -location self

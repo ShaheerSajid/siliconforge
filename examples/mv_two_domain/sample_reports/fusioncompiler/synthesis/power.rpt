@@ -1,0 +1,11 @@
+****************************************
+Report : power
+Design : mv_top
+****************************************
+
+  Cell Internal Power    =   0.82 mW
+  Net Switching Power    =   0.41 mW
+                         ---------
+Total Dynamic Power    =   1.23 mW  (100%)
+
+Cell Leakage Power     =  38.00 uW

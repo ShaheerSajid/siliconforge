@@ -1,0 +1,6 @@
+recipe: dense
+stage: floorplan
+note: "Area-limited: higher utilization, tighter offset. Watch congestion downstream."
+params:
+  core_utilization: 0.85
+  core_offset: 5.0

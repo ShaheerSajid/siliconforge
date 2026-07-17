@@ -14,6 +14,7 @@ type DesignDoc = {
     include_dirs: string[];
     defines: Record<string, string>;
     sdc_files: string[];
+    upf_files: string[];
   };
   vars: Record<string, string>;
   libraries: {
@@ -23,6 +24,11 @@ type DesignDoc = {
     lef_files: string[];
     tech_lef: string | null;
     qrc_tech: string | null;
+    ndm_ref_libs: string[];
+    tech_file: string | null;
+    tluplus_max: string | null;
+    tluplus_min: string | null;
+    tluplus_map: string | null;
   }[];
   flow: Record<string, { tool: string; recipe: string | null; overrides: Record<string, unknown> }>;
   runs_dir: string;
@@ -161,6 +167,13 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
           hint="standard SDC — portable across tools"
           onChange={(v) => setDoc({ ...doc, design: { ...doc.design, sdc_files: v } })}
         />
+        <LinesEditor
+          label="UPF files"
+          values={doc.design.upf_files ?? []}
+          readOnly={!editable}
+          hint="power intent for multivoltage (Fusion Compiler load_upf)"
+          onChange={(v) => setDoc({ ...doc, design: { ...doc.design, upf_files: v } })}
+        />
       </div>
 
       <div className="card">
@@ -202,9 +215,36 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
                 setDoc({ ...doc, libraries });
               }}
             />
+            <LinesEditor
+              label="NDM reference libraries (Fusion Compiler)"
+              values={doc.libraries[0].ndm_ref_libs ?? []}
+              readOnly={!editable}
+              hint="physical .ndm cell libraries — create_lib -ref_libs"
+              onChange={(v) => {
+                const libraries = [...doc.libraries];
+                libraries[0] = { ...libraries[0], ndm_ref_libs: v };
+                setDoc({ ...doc, libraries });
+              }}
+            />
+            <div className="param-row">
+              <span className="param-name">tech_file</span>
+              <input
+                value={doc.libraries[0].tech_file ?? ""}
+                readOnly={!editable}
+                onChange={(e) => {
+                  const libraries = [...doc.libraries];
+                  libraries[0] = { ...libraries[0], tech_file: e.target.value || null };
+                  setDoc({ ...doc, libraries });
+                }}
+              />
+              <span className="param-doc">Technology file — create_lib -technology</span>
+            </div>
           </>
         )}
-        <div className="dim">Multi-corner (MMMC) support arrives with the later stages.</div>
+        <div className="dim">
+          TLU+ parasitics (max/min/map) and multi-corner (MMMC) round-trip via the file even
+          when not shown here.
+        </div>
       </div>
 
       {editable && (

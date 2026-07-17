@@ -1,0 +1,5 @@
+recipe: balanced
+stage: cts
+note: "Standard skew target."
+params:
+  target_skew_ns: 0.10
