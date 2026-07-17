@@ -1,0 +1,88 @@
+# ============================================================================
+# SiliconForge flow: SYNTHESIS (tool-agnostic)
+# ----------------------------------------------------------------------------
+# This file is the portability contract for the synthesis stage. It defines:
+#   - the ordered intent GROUPS every tool mapping fills in
+#   - the parameter slots (with expertise levels for the GUI)
+#   - the methodology knowledge: rationale, metric gates, decision rules
+# It never contains tool commands — those live in tools/<tool>.yaml.
+# ============================================================================
+stage: synthesis
+title: "Synthesis — RTL to mapped netlist"
+
+# Coarse intent groups, in emission order. All reads are ONE group; all writes
+# are ONE group; all reports are ONE group.
+group_order: [setup, read, elaborate, constrain, compile, report, write]
+group_docs:
+  setup: "Point the tool at technology/timing libraries"
+  read: "Read all design inputs (RTL)"
+  elaborate: "Build the design from the top module"
+  constrain: "Apply timing intent (SDC) to the elaborated design"
+  compile: "Map RTL to gates and optimize"
+  report: "Capture timing/area/power/QoR evidence"
+  write: "Write all stage products"
+
+# Slots fed from design.yaml (the stage handoff contract).
+inputs:
+  top: { from: design.top, required: true }
+  rtl_files: { from: design.rtl_files, required: true }
+  sdc_files: { from: design.sdc_files }
+  include_dirs: { from: design.include_dirs }
+  timing_libs: { from: "libraries[0].timing_libs", required: true }
+  lib_search_paths: { from: "libraries[0].search_paths" }
+
+# User-tunable slots. `level` drives what juniors see (guided < standard < expert).
+params:
+  effort:
+    type: enum
+    values: [low, medium, high]
+    default: medium
+    level: guided
+    doc: "Overall synthesis effort (runtime vs quality of results)"
+  max_paths:
+    type: int
+    default: 10
+    level: standard
+    doc: "Number of worst paths in the timing report"
+
+# Report products (rpt.* slots). Paths are baked into generated scripts.
+reports:
+  timing: { slot: rpt.timing, default: "reports/timing.rpt" }
+  area: { slot: rpt.area, default: "reports/area.rpt" }
+  power: { slot: rpt.power, default: "reports/power.rpt" }
+  qor: { slot: rpt.qor, default: "reports/qor.rpt" }
+
+# Stage products (out.* slots) — consumed by the next stage (floorplan).
+outputs:
+  netlist: { slot: out.netlist, default: "outputs/{top}.mapped.v" }
+  sdc: { slot: out.sdc, default: "outputs/{top}.mapped.sdc" }
+  sdf: { slot: out.sdf, default: "outputs/{top}.sdf" }
+  db: { slot: out.db, default: "outputs/{top}.db" }
+
+# ---------------------------------------------------------------------------
+# Methodology knowledge — the differentiator. Experts author this; juniors see
+# it as teaching notes, traffic lights, and "what to try next" suggestions.
+# ---------------------------------------------------------------------------
+knowledge:
+  rationale:
+    constrain: "Constraints come after elaborate: SDC targets elaborated design objects."
+    compile: "Generic -> map -> opt at matched effort; final opt recovers timing post-mapping."
+    report: "Always capture evidence before writing outputs — gates read these reports."
+  gates:
+    - id: setup_slack_ok
+      metric: worst_slack_ns
+      check: ">= 0"
+      on_fail: warn
+      message: "Setup timing is negative after synthesis — see decisions before pushing effort."
+    - id: area_parsed
+      metric: cell_area_um2
+      check: "> 0"
+      on_fail: stop
+      message: "Cell area is zero/unparsed — synthesis likely failed; inspect the log."
+  decisions:
+    - when: "worst_slack_ns < 0"
+      suggest: "Raise effort to 'high' and re-run; audit false/multicycle paths before trusting WNS."
+      tags: [timing]
+    - when: "worst_slack_ns < -0.5"
+      suggest: "Slack worse than -0.5 ns is usually a constraint or architecture problem — don't chase it with effort alone; check clocks, I/O delays, and the critical path structure."
+      tags: [timing, constraints]

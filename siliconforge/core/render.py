@@ -1,0 +1,175 @@
+"""Script rendering: bound slots + a tool's command mapping -> runnable script.
+
+The renderer is completely generic — it contains no knowledge of any vendor.
+Everything tool-specific comes from the ToolDef data: command keywords, args,
+list formatting, prologue/epilogue, and raw escape-hatch blocks.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .errors import RenderError
+from .models import CommandSpec, FlowDef, SlotValue, ToolDef
+
+_SLOT_RE = re.compile(r"\{([A-Za-z_][\w.]*)\}")
+
+
+def _format_value(value: SlotValue, list_style: str) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        joined = " ".join(str(v) for v in value)
+        return "{" + joined + "}" if list_style == "tcl_braces" else joined
+    return str(value)
+
+
+def _truthy(value: SlotValue) -> bool:
+    return bool(value)
+
+
+# Sentinels for '{{'/'}}' escapes (literal braces for Tcl) during slot parsing.
+_LB, _RB = "\x00", "\x01"
+
+
+def _render_arg(arg: str, slots: dict[str, SlotValue], list_style: str, where: str) -> str:
+    """An arg is a literal, exactly one ``{slot}``, or a literal with scalar slots inline.
+
+    ``{{...}}`` renders as literal braces (Tcl needs them), never as a slot.
+    """
+    work = arg.replace("{{", _LB).replace("}}", _RB)
+    tokens = _SLOT_RE.findall(work)
+
+    def restore(s: str) -> str:
+        return s.replace(_LB, "{").replace(_RB, "}")
+
+    if not tokens:
+        return restore(work)
+    # Whole-arg slot reference: lists format per tool style.
+    if work == "{" + tokens[0] + "}" and len(tokens) == 1:
+        name = tokens[0]
+        if name not in slots:
+            raise RenderError(
+                f"{where}: unknown slot '{{{name}}}' — for literal Tcl braces "
+                f"write '{{{{{name}}}}}'"
+            )
+        return _format_value(slots[name], list_style)
+    # Mixed literal+slot: only scalars may be embedded.
+    def repl(m: re.Match) -> str:
+        name = m.group(1)
+        if name not in slots:
+            raise RenderError(
+                f"{where}: unknown slot '{{{name}}}' — for literal Tcl braces "
+                f"write '{{{{{name}}}}}'"
+            )
+        value = slots[name]
+        if isinstance(value, list):
+            raise RenderError(
+                f"{where}: list slot '{{{name}}}' cannot be embedded inside '{arg}' — "
+                "make it the whole argument"
+            )
+        return _format_value(value, list_style)
+
+    return restore(_SLOT_RE.sub(repl, work))
+
+
+def _render_command(
+    cspec: CommandSpec, slots: dict[str, SlotValue], list_style: str, where: str
+) -> list[str]:
+    if not cspec.enabled:
+        return []
+    if cspec.when is not None:
+        guard = cspec.when
+        m = _SLOT_RE.fullmatch(guard)
+        value: SlotValue
+        if m:
+            name = m.group(1)
+            if name not in slots:
+                raise RenderError(f"{where}: 'when' references unknown slot '{{{name}}}'")
+            value = slots[name]
+        else:
+            value = guard
+        if not _truthy(value):
+            return []
+
+    def emit(local: dict[str, SlotValue]) -> str:
+        parts = [cspec.cmd] + [
+            _render_arg(str(a), local, list_style, f"{where} '{cspec.cmd}'") for a in cspec.args
+        ]
+        return " ".join(p for p in parts if p != "")
+
+    if cspec.foreach is None:
+        return [emit(slots)]
+    # foreach: one command per element of a list slot, exposed as {item}.
+    if cspec.foreach not in slots:
+        raise RenderError(f"{where}: 'foreach' references unknown slot '{cspec.foreach}'")
+    values = slots[cspec.foreach]
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise RenderError(f"{where}: 'foreach' slot '{cspec.foreach}' is not a list")
+    return [emit({**slots, "item": v}) for v in values]
+
+
+def render_script(
+    tool: ToolDef,
+    flow: FlowDef,
+    slots: dict[str, SlotValue],
+    *,
+    design_name: str = "",
+    run_id: str = "",
+    created: str = "",
+) -> str:
+    """Render the full stage script for one tool."""
+    if flow.stage not in tool.stages:
+        raise RenderError(
+            f"tool '{tool.tool}' has no mapping for stage '{flow.stage}' — "
+            f"add it under 'stages:' in the tool definition"
+        )
+    mapping = tool.stages[flow.stage]
+    list_style = tool.formatting.list_style
+
+    before: dict[str, list[str]] = {}
+    after: dict[str, list[str]] = {}
+    for raw in mapping.raw:
+        kind, group = raw.anchor
+        (before if kind == "before" else after).setdefault(group, []).extend(raw.lines)
+
+    lines: list[str] = []
+    title = f"{tool.display_name} — {flow.stage}"
+    if design_name:
+        title += f" — design: {design_name}"
+    lines += [
+        "# " + "=" * 72,
+        f"# {title}",
+        f"# Generated by SiliconForge{(' — run ' + run_id) if run_id else ''}"
+        f"{(' — ' + created) if created else ''}",
+        "# Source of truth is the flow/tool YAML — regenerate rather than hand-edit.",
+        "# " + "=" * 72,
+    ]
+    if tool.script.prologue:
+        lines.append("")
+        lines += tool.script.prologue
+
+    for group in flow.group_order:
+        commands = mapping.groups.get(group, [])
+        raw_before = before.get(group, [])
+        raw_after = after.get(group, [])
+        if not commands and not raw_before and not raw_after:
+            continue
+        doc = flow.group_docs.get(group, "")
+        lines.append("")
+        lines.append(f"# ---- {group}{(': ' + doc) if doc else ''} ----")
+        rationale = flow.knowledge.rationale.get(group)
+        if rationale:
+            lines.append(f"# why: {rationale}")
+        lines += raw_before
+        where = f"stage '{flow.stage}' group '{group}'"
+        for cspec in commands:
+            lines.extend(_render_command(cspec, slots, list_style, where))
+        lines += raw_after
+
+    if tool.script.epilogue:
+        lines.append("")
+        lines += tool.script.epilogue
+    return "\n".join(lines).rstrip() + "\n"

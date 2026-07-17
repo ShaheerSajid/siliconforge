@@ -1,0 +1,32 @@
+# ============================================================================
+# SiliconForge project: counter (example)
+# ----------------------------------------------------------------------------
+# Everything about the design that is independent of any EDA tool, plus which
+# tool + recipe each stage uses. ${VARS} come from the `vars:` section.
+# ============================================================================
+design:
+  name: counter_soc
+  top: counter
+  rtl_language: systemverilog
+  rtl_files:
+    - rtl/counter.sv
+  sdc_files:
+    - constraints/counter.sdc
+
+vars:
+  # Point this at your PDK installation; referenced as ${PDK} below.
+  PDK: /pdks/example
+
+libraries:
+  - name: typical
+    search_paths: ["${PDK}/lib"]
+    timing_libs: [typical.lib]
+
+flow:
+  synthesis:
+    tool: genus
+    recipe: balanced
+    overrides:
+      max_paths: 20
+
+runs_dir: runs

@@ -1,0 +1,6 @@
+recipe: quick_look
+stage: synthesis
+note: "Fast sanity spin: is the RTL synthesizable, roughly how big/fast?"
+params:
+  effort: low
+  max_paths: 5

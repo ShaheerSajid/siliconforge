@@ -1,0 +1,146 @@
+# SiliconForge
+
+**One RTL-to-GDS flow, many tools.** A universal, portable, GUI-based
+methodology where each stage is described once as tool-agnostic intent, and
+every EDA tool — Cadence, Synopsys, or anything else — is just an **editable
+data file** that translates that intent into its own commands.
+
+```
+design.yaml + flows/<stage>.yaml ──► bound parameters ──► tools/<tool>.yaml ──► script
+     (what you have)                (tool-agnostic)       (user-owned mapping)   (Genus/DC/… Tcl)
+                                                              ▲
+reports ──► metrics (per-tool patterns) ──► gates + decisions ┘   (generate + parse loop)
+```
+
+## Why it's different
+
+- **Tools are data, not code.** Every command, its arguments — and the ability
+  to add more arguments — is specified by *you*, per tool, in YAML or in the
+  GUI. Porting the methodology to a new tool means writing one file.
+- **Intents are coarse groups.** All reads are ONE group, all writes are ONE
+  group (`setup → read → elaborate → constrain → compile → report → write` for
+  synthesis). Tools fill in the groups; the flow never changes.
+- **Methodology-as-knowledge.** Flows carry the expert's *rationale* (the why),
+  *gates* (metric guardrails: warn/stop), *decision rules* (what to try when a
+  metric goes bad), and *recipes* (curated parameter bundles) — not just
+  commands.
+- **Files and GUI are equal views.** Human-readable, git-friendly YAML is the
+  source of truth. Professionals edit files in a terminal; the GUI edits the
+  same files and reloads from disk on every request. Nothing hides in a
+  database.
+- **Matches your expertise.** The GUI adapts: **Guided** (juniors — essential
+  knobs, teaching notes, guardrails), **Standard** (full control), **Expert**
+  (author mappings, gates and methodology). Same engine underneath.
+- **Metric-gated closure.** You run the EDA tools; SiliconForge parses the
+  reports into canonical metrics, evaluates the gates, and surfaces the
+  captured expert reactions.
+
+## Quick start
+
+```bash
+pip install -e .                      # backend + CLI
+cd frontend && npm install && npm run build && cd ..   # GUI (optional)
+
+cd examples/counter
+sf validate                           # friendly cross-file checking
+sf preview  --stage synthesis --tool genus       # see the Genus script
+sf diff     --stage synthesis --tools genus,dc   # same intent, two vendors
+sf generate --stage synthesis                    # create runs/synthesis/<id>/
+
+# ... execute runs/synthesis/<id>/run.tcl in your EDA environment ...
+# (no licenses handy? copy sample_reports/genus/*.rpt into the run's reports/)
+
+sf ingest runs/synthesis/synthesis-genus-0001    # parse reports, evaluate gates
+sf runs                                          # dashboard in a table
+sf serve                                         # GUI + API at :8000
+```
+
+## The three-step loop
+
+1. **Generate** — binds your design + parameters into the chosen tool's mapping
+   and writes `runs/<stage>/<run-id>/` with the script, a manifest (every bound
+   value, for audit), and a snapshot of the exact mapping used (reproducible
+   even as mappings evolve).
+2. **Run** — *you* execute the script with your licensed tools, however your
+   team runs them (interactive, LSF, …). Reports land at paths baked into the
+   script.
+3. **Ingest** — SiliconForge parses the reports using the tool's metric
+   patterns, evaluates the flow's gates, and surfaces the expert's decision
+   rules. Green means proceed; amber means understand first; red means stop.
+
+## Project layout (files are the source of truth)
+
+```
+your-project/
+├── design.yaml          # the design: RTL, SDC, libraries, per-stage tool+recipe
+├── tools/               # optional: project tool mappings (shadow the defaults)
+├── flows/               # optional: project stage definitions
+├── recipes/             # optional: project recipes
+└── runs/                # generated: one dir per run (script, manifest, metrics)
+```
+
+Packaged defaults live in `siliconforge/data/` (flows, tools, recipes). A
+project file with the same id shadows the packaged one — copy, edit, done.
+
+### A tool is one file
+
+```yaml
+# tools/genus.yaml (excerpt) — commands in, metrics out. No code.
+stages:
+  synthesis:
+    groups:
+      read:
+        - { cmd: read_hdl, args: ["-sv", "{rtl_files}"] }
+      write:
+        - { cmd: write_hdl, args: [">", "{out.netlist}"] }
+metrics:
+  worst_slack_ns:
+    from: rpt.timing
+    pattern: 'Timing slack\s*:\s*(-?[\d.]+)\s*ps'
+    scale: 0.001
+```
+
+`{slot}` references bind design/parameter values (`{{...}}` escapes literal Tcl
+braces); `when:` skips a command when its slot is empty; `foreach:` emits one
+command per list element; `raw:` blocks are a verbatim escape hatch anchored
+before/after any group.
+
+### Methodology lives in the flow
+
+```yaml
+# flows/synthesis.yaml (excerpt)
+knowledge:
+  rationale:
+    compile: "Generic -> map -> opt at matched effort; final opt recovers timing."
+  gates:
+    - { id: setup_slack_ok, metric: worst_slack_ns, check: ">= 0", on_fail: warn,
+        message: "Setup timing is negative after synthesis." }
+  decisions:
+    - { when: "worst_slack_ns < 0",
+        suggest: "Raise effort to 'high'; audit false/multicycle paths first." }
+```
+
+Juniors see this knowledge as teaching notes, traffic lights and "what to try
+next" suggestions; experts author it. That's the point.
+
+## Status & roadmap
+
+**Increment 1 (this repo): the synthesis vertical slice** — engine, Genus + DC
+mappings, CLI, API, GUI, example project with captured sample reports, 37
+tests. Verified by generated-script structure and parse/gate tests (commercial
+tools aren't runnable in CI).
+
+Next: floorplan → place → CTS → route (Innovus / ICC2), signoff
+(Tempus / PrimeTime, Pegasus / ICV), MMMC corners, optional run launcher, an
+open-source mapping (Yosys) for license-free end-to-end CI — and then the AI
+layer for time-to-silicon: recipe suggestion, parameter tuning, report triage
+and closure guidance over the accumulated runs, metrics and captured
+methodology.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+python -m pytest            # 37 tests: golden scripts, parsing, gates, API
+cd frontend && npm run dev  # GUI dev server (proxies /api to sf serve)
+```

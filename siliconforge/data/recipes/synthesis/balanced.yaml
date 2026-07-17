@@ -1,0 +1,6 @@
+recipe: balanced
+stage: synthesis
+note: "Default: reasonable QoR at reasonable runtime."
+params:
+  effort: medium
+  max_paths: 10

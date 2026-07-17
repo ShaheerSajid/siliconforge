@@ -1,0 +1,82 @@
+# ============================================================================
+# SiliconForge tool definition: CADENCE GENUS
+# ----------------------------------------------------------------------------
+# A tool is pure data: commands in (per stage, per intent group) and metric
+# patterns out. Edit freely — keywords, args, add arguments, add commands —
+# in this file or through the GUI (both edit the same data). No code involved.
+# ============================================================================
+tool: genus
+display_name: Cadence Genus
+vendor: cadence
+language: tcl
+version_note: "Modern set_db style (Genus 19+)"
+
+formatting:
+  list_style: tcl_braces # {a b c}
+
+script:
+  epilogue: [exit]
+
+stages:
+  synthesis:
+    groups:
+      setup:
+        - id: lib_search_path
+          cmd: set_db
+          args: [init_lib_search_path, "{lib_search_paths}"]
+          when: "{lib_search_paths}"
+          note: "Where Genus looks for .lib files"
+        - id: hdl_search_path
+          cmd: set_db
+          args: [init_hdl_search_path, "{include_dirs}"]
+          when: "{include_dirs}"
+        - id: library
+          cmd: set_db
+          args: [library, "{timing_libs}"]
+      read:
+        - id: read_rtl
+          cmd: read_hdl
+          args: ["-sv", "{rtl_files}"]
+          note: "-sv = SystemVerilog; change to -vhdl or drop for plain Verilog"
+      elaborate:
+        - { cmd: elaborate, args: ["{top}"] }
+      constrain:
+        - id: read_sdc
+          cmd: read_sdc
+          args: ["{item}"]
+          foreach: sdc_files
+          when: "{sdc_files}"
+      compile:
+        - { cmd: set_db, args: [syn_generic_effort, "{effort}"] }
+        - { cmd: set_db, args: [syn_map_effort, "{effort}"] }
+        - { cmd: set_db, args: [syn_opt_effort, "{effort}"] }
+        - { cmd: syn_generic }
+        - { cmd: syn_map }
+        - { cmd: syn_opt }
+      report:
+        - { cmd: report_timing, args: ["-max_paths", "{max_paths}", ">", "{rpt.timing}"] }
+        - { cmd: report_area, args: [">", "{rpt.area}"] }
+        - { cmd: report_power, args: [">", "{rpt.power}"] }
+        - { cmd: report_qor, args: [">", "{rpt.qor}"] }
+      write:
+        - { cmd: write_hdl, args: [">", "{out.netlist}"] }
+        - { cmd: write_sdc, args: [">", "{out.sdc}"] }
+        - { cmd: write_sdf, args: [">", "{out.sdf}"] }
+        - { cmd: write_db, args: ["{out.db}"] }
+
+# How to pull canonical metrics out of THIS tool's report text.
+# first capture group = the value; scale converts to the canonical unit.
+metrics:
+  worst_slack_ns:
+    from: rpt.timing
+    pattern: 'Timing slack\s*:\s*(-?[\d.]+)\s*ps'
+    unit: ns
+    scale: 0.001 # Genus prints ps
+  cell_area_um2:
+    from: rpt.area
+    pattern: '^\S+\s+\d+\s+([\d.]+)\s+[\d.]+\s+[\d.]+\s*$'
+    unit: um2
+  total_power_mw:
+    from: rpt.power
+    pattern: '^\s*Total:\s+[\d.]+\s+[\d.]+\s+([\d.]+)'
+    unit: mW

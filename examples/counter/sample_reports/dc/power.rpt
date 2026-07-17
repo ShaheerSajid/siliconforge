@@ -1,0 +1,21 @@
+****************************************
+Report : power
+Design : counter
+Version: V-2023.12-SP5
+Date   : Thu Jul 17 01:22:42 2026
+****************************************
+
+Global Operating Voltage = 1.1
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.0pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW
+    Leakage Power Units = 1uW
+
+  Cell Internal Power  =   0.702 mW   (64%)
+  Net Switching Power  =   0.398 mW   (36%)
+                         ---------
+Total Dynamic Power    =   1.100 mW  (100%)
+
+Cell Leakage Power     = 134.000 uW

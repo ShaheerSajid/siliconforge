@@ -1,0 +1,18 @@
+****************************************
+Report : area
+Design : counter
+Version: V-2023.12-SP5
+Date   : Thu Jul 17 01:22:42 2026
+****************************************
+
+Number of ports:                           11
+Number of nets:                            38
+Number of cells:                           26
+Number of combinational cells:             17
+Number of sequential cells:                 8
+
+Combinational area:              74.256000
+Buf/Inv area:                     8.120000
+Noncombinational area:           49.200000
+Total cell area:                123.456000
+Total area:                 undefined

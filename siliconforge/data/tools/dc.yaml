@@ -1,0 +1,77 @@
+# ============================================================================
+# SiliconForge tool definition: SYNOPSYS DESIGN COMPILER
+# ----------------------------------------------------------------------------
+# Same intent groups as every synthesis tool — different commands. This file is
+# the entire "port": no code was written to support DC.
+# ============================================================================
+tool: dc
+display_name: Synopsys Design Compiler
+vendor: synopsys
+language: tcl
+version_note: "Classic dc_shell Tcl (analyze/elaborate/compile_ultra)"
+
+formatting:
+  list_style: tcl_braces
+
+script:
+  epilogue: [exit]
+
+stages:
+  synthesis:
+    groups:
+      setup:
+        - id: search_path
+          cmd: set_app_var
+          args: [search_path, "{lib_search_paths}"]
+          when: "{lib_search_paths}"
+          note: "Replaces search_path; append instead via a raw block if needed"
+        - id: target_library
+          cmd: set_app_var
+          args: [target_library, "{timing_libs}"]
+        - id: link_library
+          cmd: set_app_var
+          args: [link_library, "[concat * $target_library]"]
+          note: "Link against target libs plus already-loaded designs"
+      read:
+        - id: read_rtl
+          cmd: analyze
+          args: ["-format", "sverilog", "{rtl_files}"]
+          note: "sverilog = SystemVerilog; use verilog/vhdl for other sources"
+      elaborate:
+        - { cmd: elaborate, args: ["{top}"] }
+        - { cmd: current_design, args: ["{top}"] }
+        - { cmd: link }
+      constrain:
+        - id: read_sdc
+          cmd: read_sdc
+          args: ["{item}"]
+          foreach: sdc_files
+          when: "{sdc_files}"
+      compile:
+        - id: compile
+          cmd: compile_ultra
+          note: "DC folds effort into compile_ultra options; add -incremental/-retime here as needed"
+      report:
+        - { cmd: report_timing, args: ["-max_paths", "{max_paths}", ">", "{rpt.timing}"] }
+        - { cmd: report_area, args: [">", "{rpt.area}"] }
+        - { cmd: report_power, args: [">", "{rpt.power}"] }
+        - { cmd: report_qor, args: [">", "{rpt.qor}"] }
+      write:
+        - { cmd: write, args: ["-format", "verilog", "-hierarchy", "-output", "{out.netlist}"] }
+        - { cmd: write_sdc, args: ["{out.sdc}"] }
+        - { cmd: write_sdf, args: ["{out.sdf}"] }
+        - { cmd: write, args: ["-format", "ddc", "-hierarchy", "-output", "{out.db}"] }
+
+metrics:
+  worst_slack_ns:
+    from: rpt.timing
+    pattern: 'slack \((?:MET|VIOLATED)\)\s+(-?[\d.]+)'
+    unit: ns
+  cell_area_um2:
+    from: rpt.area
+    pattern: 'Total cell area:\s+([\d.]+)'
+    unit: um2
+  total_power_mw:
+    from: rpt.power
+    pattern: 'Total Dynamic Power\s*=\s*([\d.]+)'
+    unit: mW

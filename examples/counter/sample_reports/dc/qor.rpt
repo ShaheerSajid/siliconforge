@@ -1,0 +1,20 @@
+****************************************
+Report : qor
+Design : counter
+Version: V-2023.12-SP5
+Date   : Thu Jul 17 01:22:42 2026
+****************************************
+
+  Timing Path Group 'clk'
+  -----------------------------------
+  Levels of Logic:               3.00
+  Critical Path Length:          1.72
+  Critical Path Slack:           0.12
+  Total Negative Slack:          0.00
+  No. of Violating Paths:        0.00
+
+  Area
+  -----------------------------------
+  Combinational Area:       74.256000
+  Noncombinational Area:    49.200000
+  Design Area:             123.456000

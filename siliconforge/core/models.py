@@ -1,0 +1,344 @@
+"""Pydantic models for every source-of-truth file.
+
+These mirror the v1 schemas agreed in planning:
+
+- ``tools/<tool>.yaml``   -> :class:`ToolDef`      (commands in, metrics out)
+- ``flows/<stage>.yaml``  -> :class:`FlowDef`      (groups, slots, knowledge)
+- ``recipes/...yaml``     -> :class:`RecipeDef`    (named parameter bundles)
+- ``design.yaml``         -> :class:`ProjectDef`   (design + per-stage choices)
+- ``runs/.../manifest.yaml`` -> :class:`RunManifest`
+
+Principles encoded here:
+- Intents are coarse GROUPS (all reads one group, all writes one group).
+- Tools are pure data + a raw escape hatch; no per-tool code.
+- Gates/decisions use a deliberately tiny comparator grammar (no eval).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Slot values that can be bound into commands.
+SlotValue = str | int | float | bool | list[str] | None
+
+_CHECK_RE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
+_WHEN_RE = re.compile(r"^\s*([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
+
+
+class SFModel(BaseModel):
+    """Base: forbid unknown keys so typos in YAML fail loudly and early."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# --------------------------------------------------------------------------- #
+# Tool definition (tools/<tool>.yaml)
+# --------------------------------------------------------------------------- #
+class Formatting(SFModel):
+    list_style: Literal["tcl_braces", "space"] = "tcl_braces"
+    path_style: Literal["as_is"] = "as_is"
+
+
+class ScriptFraming(SFModel):
+    prologue: list[str] = Field(default_factory=list)
+    epilogue: list[str] = Field(default_factory=list)
+
+
+class CommandSpec(SFModel):
+    """One command: keyword + ordered args. Fully user-editable/extensible."""
+
+    id: str | None = None  # stable anchor for GUI toggles/diffs
+    cmd: str
+    args: list[str | int | float] = Field(default_factory=list)
+    enabled: bool = True
+    when: str | None = None  # "{slot}": skip the command if slot is empty/unset
+    foreach: str | None = None  # list slot: emit once per element, element = {item}
+    note: str | None = None  # per-command rationale, shown in the GUI
+
+    @property
+    def str_args(self) -> list[str]:
+        return [str(a) for a in self.args]
+
+
+class RawBlock(SFModel):
+    """Escape hatch: verbatim lines anchored before/after a group."""
+
+    before: str | None = None
+    after: str | None = None
+    lines: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_anchor(self) -> "RawBlock":
+        if bool(self.before) == bool(self.after):
+            raise ValueError("raw block needs exactly one of 'before:' or 'after:' (a group name)")
+        return self
+
+    @property
+    def anchor(self) -> tuple[str, str]:
+        return ("before", self.before) if self.before else ("after", self.after)  # type: ignore[return-value]
+
+
+class StageMapping(SFModel):
+    """A tool's command mapping for one stage: group name -> commands."""
+
+    groups: dict[str, list[CommandSpec]] = Field(default_factory=dict)
+    raw: list[RawBlock] = Field(default_factory=list)
+
+
+class MetricSpec(SFModel):
+    """How THIS tool's report text yields one canonical metric."""
+
+    from_: str = Field(alias="from")  # report slot, e.g. "rpt.timing"
+    pattern: str  # regex; first capture group is the value
+    unit: str | None = None
+    scale: float = 1.0
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    @field_validator("pattern")
+    @classmethod
+    def _compilable_with_group(cls, v: str) -> str:
+        try:
+            rx = re.compile(v)
+        except re.error as e:
+            raise ValueError(f"invalid regex: {e}")
+        if rx.groups < 1:
+            raise ValueError("pattern needs one capture group ( ) around the value")
+        return v
+
+
+class ToolDef(SFModel):
+    """A tool is one editable file: commands in, metrics out. No code."""
+
+    tool: str
+    display_name: str
+    vendor: str | None = None
+    language: Literal["tcl"] = "tcl"
+    version_note: str | None = None
+    extends: str | None = None  # reserved for later increments
+    formatting: Formatting = Field(default_factory=Formatting)
+    script: ScriptFraming = Field(default_factory=ScriptFraming)
+    stages: dict[str, StageMapping] = Field(default_factory=dict)
+    metrics: dict[str, MetricSpec] = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------- #
+# Flow definition (flows/<stage>.yaml)
+# --------------------------------------------------------------------------- #
+class InputSpec(SFModel):
+    """A slot fed from the design (stage handoff contract)."""
+
+    from_: str = Field(alias="from")  # dotted path into the project, e.g. design.top
+    required: bool = False
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class ParamSpec(SFModel):
+    """A user-tunable slot. ``level`` drives expertise-adaptive visibility."""
+
+    type: Literal["string", "int", "float", "bool", "enum", "list"] = "string"
+    values: list[str] | None = None  # for enum
+    default: SlotValue = None
+    required: bool = False
+    level: Literal["guided", "standard", "expert"] = "standard"
+    doc: str | None = None
+
+    @model_validator(mode="after")
+    def _enum_has_values(self) -> "ParamSpec":
+        if self.type == "enum" and not self.values:
+            raise ValueError("enum param needs 'values: [...]'")
+        return self
+
+
+class PathSpec(SFModel):
+    """A report or output product: canonical slot + default path."""
+
+    slot: str  # e.g. "rpt.timing" / "out.netlist"
+    default: str  # may reference {top} etc.
+
+
+class GateSpec(SFModel):
+    """Metric-gated closure: check a parsed number, warn or stop."""
+
+    id: str
+    metric: str
+    check: str  # "<op> <number>", e.g. ">= 0"
+    on_fail: Literal["warn", "stop"] = "warn"
+    message: str | None = None
+
+    @field_validator("check")
+    @classmethod
+    def _check_grammar(cls, v: str) -> str:
+        if not _CHECK_RE.match(v):
+            raise ValueError(f"check must look like '>= 0' or '< 1.5' (got {v!r})")
+        return v
+
+    def evaluate(self, value: float) -> bool:
+        m = _CHECK_RE.match(self.check)
+        assert m  # validated at load
+        op, num = m.group(1), float(m.group(2))
+        return {
+            ">=": value >= num,
+            "<=": value <= num,
+            ">": value > num,
+            "<": value < num,
+            "==": value == num,
+            "!=": value != num,
+        }[op]
+
+
+class DecisionSpec(SFModel):
+    """Captured expert reaction: when a condition holds, surface a suggestion."""
+
+    when: str  # "<metric> <op> <number>"
+    suggest: str
+    tags: list[str] = Field(default_factory=list)
+
+    @field_validator("when")
+    @classmethod
+    def _when_grammar(cls, v: str) -> str:
+        if not _WHEN_RE.match(v):
+            raise ValueError(f"when must look like 'worst_slack_ns < 0' (got {v!r})")
+        return v
+
+    @property
+    def metric(self) -> str:
+        m = _WHEN_RE.match(self.when)
+        assert m
+        return m.group(1)
+
+    def triggered(self, value: float) -> bool:
+        m = _WHEN_RE.match(self.when)
+        assert m
+        op, num = m.group(2), float(m.group(3))
+        return {
+            ">=": value >= num,
+            "<=": value <= num,
+            ">": value > num,
+            "<": value < num,
+            "==": value == num,
+            "!=": value != num,
+        }[op]
+
+
+class Knowledge(SFModel):
+    """The methodology layer: why, guardrails, and expert reactions."""
+
+    rationale: dict[str, str] = Field(default_factory=dict)  # group/param -> why
+    gates: list[GateSpec] = Field(default_factory=list)
+    decisions: list[DecisionSpec] = Field(default_factory=list)
+
+
+class FlowDef(SFModel):
+    """Tool-agnostic stage contract + methodology."""
+
+    stage: str
+    title: str | None = None
+    group_order: list[str]
+    group_docs: dict[str, str] = Field(default_factory=dict)
+    inputs: dict[str, InputSpec] = Field(default_factory=dict)
+    params: dict[str, ParamSpec] = Field(default_factory=dict)
+    reports: dict[str, PathSpec] = Field(default_factory=dict)
+    outputs: dict[str, PathSpec] = Field(default_factory=dict)
+    knowledge: Knowledge = Field(default_factory=Knowledge)
+
+    @model_validator(mode="after")
+    def _no_slot_collisions(self) -> "FlowDef":
+        seen: dict[str, str] = {}
+        for kind, names in (
+            ("inputs", self.inputs),
+            ("params", self.params),
+        ):
+            for name in names:
+                if name in seen:
+                    raise ValueError(f"slot '{name}' defined in both {seen[name]} and {kind}")
+                seen[name] = kind
+        return self
+
+
+# --------------------------------------------------------------------------- #
+# Recipe (recipes/<stage>/<name>.yaml)
+# --------------------------------------------------------------------------- #
+class RecipeDef(SFModel):
+    recipe: str
+    stage: str
+    note: str | None = None
+    params: dict[str, SlotValue] = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------- #
+# Project / design (design.yaml)
+# --------------------------------------------------------------------------- #
+class LibraryCorner(SFModel):
+    name: str = "typical"
+    search_paths: list[str] = Field(default_factory=list)
+    timing_libs: list[str] = Field(default_factory=list)
+    lef_files: list[str] = Field(default_factory=list)
+    tech_lef: str | None = None
+    qrc_tech: str | None = None
+
+
+class DesignCore(SFModel):
+    name: str
+    top: str
+    rtl_language: Literal["verilog", "systemverilog", "vhdl"] = "systemverilog"
+    rtl_files: list[str] = Field(default_factory=list)
+    include_dirs: list[str] = Field(default_factory=list)
+    defines: dict[str, str] = Field(default_factory=dict)
+    sdc_files: list[str] = Field(default_factory=list)
+
+
+class StageChoice(SFModel):
+    """Which tool + recipe a stage uses for this design, plus overrides."""
+
+    tool: str
+    recipe: str | None = None
+    overrides: dict[str, SlotValue] = Field(default_factory=dict)
+
+
+class ProjectDef(SFModel):
+    design: DesignCore
+    vars: dict[str, str] = Field(default_factory=dict)
+    libraries: list[LibraryCorner] = Field(default_factory=list)
+    flow: dict[str, StageChoice] = Field(default_factory=dict)
+    runs_dir: str = "runs"
+
+
+# --------------------------------------------------------------------------- #
+# Run manifest (runs/<stage>/<run-id>/manifest.yaml)
+# --------------------------------------------------------------------------- #
+class RunManifest(SFModel):
+    run_id: str
+    stage: str
+    tool: str
+    created: str  # ISO timestamp
+    design: str
+    params: dict[str, SlotValue] = Field(default_factory=dict)
+    reports: dict[str, str] = Field(default_factory=dict)  # slot -> relative path
+    outputs: dict[str, str] = Field(default_factory=dict)
+    script: str = "run.tcl"
+    mapping_snapshot: str = "mapping.yaml"
+
+
+class GateResult(SFModel):
+    id: str
+    metric: str
+    check: str
+    value: float | None = None
+    passed: bool | None = None  # None => metric unavailable
+    on_fail: str = "warn"
+    message: str | None = None
+
+
+class IngestResult(SFModel):
+    """Written to the run dir at ingest; consumed by dashboard/results views."""
+
+    metrics: dict[str, float | None] = Field(default_factory=dict)
+    missing_reports: list[str] = Field(default_factory=list)
+    gates: list[GateResult] = Field(default_factory=list)
+    suggestions: list[str] = Field(default_factory=list)
+    status: Literal["pass", "warn", "stop", "incomplete"] = "pass"

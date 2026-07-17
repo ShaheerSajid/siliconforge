@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+
+# SiliconForge runs (generated scripts, manifests, ingested metrics)
+runs/
+examples/*/runs/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+frontend/*.tsbuildinfo

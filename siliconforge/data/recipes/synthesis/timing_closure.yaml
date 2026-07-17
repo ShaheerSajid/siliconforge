@@ -1,0 +1,6 @@
+recipe: timing_closure
+stage: synthesis
+note: "When WNS matters more than runtime/area: max effort, deep timing visibility."
+params:
+  effort: high
+  max_paths: 50
