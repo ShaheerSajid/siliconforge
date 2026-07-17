@@ -23,10 +23,15 @@ from pathlib import Path
 from .core import (
     Project,
     SFError,
+    execute_run,
     generate_run,
     ingest_run,
     list_runs,
+    read_log,
+    refresh_exec,
     resolve_choice,
+    run_pipeline,
+    run_stage,
 )
 from .core.binding import bind_slots
 from .core.render import render_script
@@ -128,10 +133,8 @@ def cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_ingest(args: argparse.Namespace) -> int:
-    project = _project(args)
-    result = ingest_run(project, args.run_dir)
-    print(f"status: {result.status}")
+def _print_ingest(result) -> None:
+    print(f"gates: {result.status}")
     for name, value in result.metrics.items():
         print(f"  {name:20} = {value if value is not None else '(unavailable)'}")
     for gate in result.gates:
@@ -142,7 +145,75 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         print(f"  suggest: {s}")
     if result.missing_reports:
         print(f"  missing reports: {', '.join(result.missing_reports)}")
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    project = _project(args)
+    result = ingest_run(project, args.run_dir)
+    _print_ingest(result)
     return 0 if result.status in ("pass", "warn") else 1
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    project = _project(args)
+    run_dir, state, ingest = run_stage(
+        project, args.stage, args.tool, args.recipe, _parse_sets(args.set),
+        backend=args.backend, wait=True,
+    )
+    exit_note = f" (exit {state.exit_code})" if state.exit_code is not None else ""
+    print(f"run {run_dir.name}: exec {state.status}{exit_note}   log: {run_dir / 'log.txt'}")
+    if ingest is not None:
+        _print_ingest(ingest)
+        return 0 if ingest.status in ("pass", "warn") else 1
+    print("execution did not succeed — inspect the log above")
+    return 1
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    project = _project(args)
+    run_dir, _m, _s = generate_run(project, args.stage, args.tool, args.recipe, _parse_sets(args.set))
+    state = execute_run(project, run_dir, backend=args.backend, wait=False)
+    job = f" job {state.job_id}" if state.job_id else ""
+    print(f"submitted {run_dir.name}: {state.status}{job}")
+    print(f"  poll:   sf status {run_dir}")
+    print(f"  ingest: sf ingest {run_dir}   (once succeeded)")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    project = _project(args)
+    state = refresh_exec(project, Path(args.run_dir))
+    if state is None:
+        print("no execution state — run it first with: sf run / sf submit")
+        return 1
+    job = f"  job {state.job_id}" if state.job_id else ""
+    exit_note = f"  exit {state.exit_code}" if state.exit_code is not None else ""
+    print(f"backend: {state.backend}")
+    print(f"status:  {state.status}{job}{exit_note}")
+    if state.host:
+        print(f"host:    {state.host}")
+    return 0 if state.status != "failed" else 1
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    print(read_log(Path(args.run_dir), tail=args.tail), end="")
+    return 0
+
+
+def cmd_pipeline(args: argparse.Namespace) -> int:
+    project = _project(args)
+    results = run_pipeline(project, args.from_stage, args.to_stage, backend=args.backend)
+    if not results:
+        print("no configured stages to run — set flow.<stage>.tool in design.yaml")
+        return 0
+    for r in results:
+        line = f"{r['stage']:12} exec={r['exec_status']:10} gate={r['gate_status'] or '-'}"
+        if r.get("halt"):
+            line += f"   HALT: {r['halt']}"
+        print(line)
+        for s in r.get("suggestions", []):
+            print(f"    suggest: {s}")
+    return 1 if any(r.get("halt") for r in results) else 0
 
 
 def cmd_gates(args: argparse.Namespace) -> int:
@@ -218,6 +289,31 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("runs", help="list runs")
     p.add_argument("--stage", default=None)
     p.set_defaults(func=cmd_runs)
+
+    for name, fn, blocking in (("run", cmd_run, True), ("submit", cmd_submit, False)):
+        help_ = "generate + execute + ingest a stage" if blocking else "generate + submit a stage (non-blocking)"
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("--stage", required=True)
+        p.add_argument("--tool", default=None)
+        p.add_argument("--recipe", default=None)
+        p.add_argument("--set", action="append", default=[], metavar="PARAM=VALUE")
+        p.add_argument("--backend", default="local", choices=["local", "lsf"])
+        p.set_defaults(func=fn)
+
+    p = sub.add_parser("status", help="show a run's execution status")
+    p.add_argument("run_dir")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("logs", help="print a run's log")
+    p.add_argument("run_dir")
+    p.add_argument("--tail", type=int, default=None)
+    p.set_defaults(func=cmd_logs)
+
+    p = sub.add_parser("pipeline", help="run configured stages in order, halting on a stop gate")
+    p.add_argument("--from", dest="from_stage", default=None)
+    p.add_argument("--to", dest="to_stage", default=None)
+    p.add_argument("--backend", default="local", choices=["local", "lsf"])
+    p.set_defaults(func=cmd_pipeline)
 
     p = sub.add_parser("serve", help="start the API + GUI server")
     p.add_argument("--host", default="127.0.0.1")

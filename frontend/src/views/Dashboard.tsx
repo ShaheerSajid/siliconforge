@@ -1,8 +1,9 @@
 // Flow dashboard: the stage pipeline with gate-driven status lights.
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
+import { api } from "../api";
 import { useExpertise } from "../expertise";
-import type { StageStatus, Summary } from "../types";
+import type { PipelineStageResult, StageStatus, Summary } from "../types";
 
 // Canonical RTL-to-GDS pipeline. Stages that have a flow (from the API) render
 // as real cards; the rest show as greyed "planned" cards — no double-listing.
@@ -43,7 +44,24 @@ export default function Dashboard({
   refresh: () => void;
 }) {
   const { level } = useExpertise();
+  const [pipe, setPipe] = useState<PipelineStageResult[] | null>(null);
+  const [piperun, setPiperun] = useState(false);
+  const [pipeErr, setPipeErr] = useState<string | null>(null);
   if (!summary) return <div className="dim">Loading project…</div>;
+
+  const runPipeline = async () => {
+    setPiperun(true);
+    setPipeErr(null);
+    try {
+      const d = await api.pipeline({ backend: "local" });
+      setPipe(d.stages);
+      refresh();
+    } catch (e: unknown) {
+      setPipeErr(String((e as Error).message ?? e));
+    } finally {
+      setPiperun(false);
+    }
+  };
 
   const latest = summary.stages
     .map((s) => s.latest_run)
@@ -98,6 +116,40 @@ export default function Dashboard({
             {i < cards.length - 1 && <div className="pipe-arrow">→</div>}
           </Fragment>
         ))}
+      </div>
+
+      <div className="card">
+        <div className="row">
+          <button className="primary" onClick={runPipeline} disabled={piperun}>
+            {piperun ? "Running pipeline…" : "Run pipeline (Local) ▸"}
+          </button>
+          <span className="dim">
+            Runs configured stages in order, auto-ingesting and halting at the first stop-gate.
+          </span>
+        </div>
+        {pipeErr && (
+          <div className="error-banner" style={{ marginTop: 10 }}>
+            {pipeErr}
+          </div>
+        )}
+        {pipe && (
+          <div style={{ marginTop: 10 }}>
+            {pipe.map((r) => (
+              <div className="gate-row" key={r.stage}>
+                <span
+                  className={`status-dot status-${
+                    r.gate_status ?? (r.exec_status === "succeeded" ? "idle" : "stop")
+                  }`}
+                />
+                <span className="mono">{r.stage}</span>
+                <span className="dim">exec {r.exec_status}</span>
+                <span className="dim">gate {r.gate_status ?? "—"}</span>
+                <span className="grow" />
+                {r.halt && <span style={{ color: "var(--stop)" }}>HALT: {r.halt}</span>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {latest && (

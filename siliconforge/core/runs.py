@@ -22,6 +22,7 @@ from .gates import evaluate_knowledge
 from .loader import Project
 from .metrics import extract_metrics
 from .models import (
+    ExecState,
     IngestResult,
     MetricSpec,
     RunManifest,
@@ -29,12 +30,14 @@ from .models import (
     StageChoice,
 )
 from .render import render_script
+from .runners import build_launch_command, get_runner
 
 SCRIPT_NAME = "run.tcl"
 MANIFEST_NAME = "manifest.yaml"
 SNAPSHOT_NAME = "mapping.yaml"
 METRICS_NAME = "metrics.yaml"
 GATES_NAME = "gates.yaml"
+EXEC_NAME = "exec.yaml"
 
 
 def _now() -> str:
@@ -182,6 +185,7 @@ def list_runs(project: Project, stage: str | None = None) -> list[dict]:
             except RunError:
                 continue
             ingest = load_ingest_result(run_dir)
+            exec_state = load_exec_state(run_dir)
             out.append(
                 {
                     "run_id": manifest.run_id,
@@ -194,10 +198,140 @@ def list_runs(project: Project, stage: str | None = None) -> list[dict]:
                     "status": ingest.status if ingest else None,
                     "metrics": ingest.metrics if ingest else {},
                     "suggestions": ingest.suggestions if ingest else [],
+                    "exec_status": exec_state.status if exec_state else None,
+                    "backend": exec_state.backend if exec_state else None,
                 }
             )
     out.sort(key=lambda r: r["created"], reverse=True)
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Execution layer: launch a run, track state, orchestrate the pipeline.
+# --------------------------------------------------------------------------- #
+def load_exec_state(run_dir: str | Path) -> ExecState | None:
+    path = Path(run_dir) / EXEC_NAME
+    if not path.is_file():
+        return None
+    return ExecState.model_validate(yaml.safe_load(path.read_text()))
+
+
+def read_log(run_dir: str | Path, tail: int | None = None) -> str:
+    path = Path(run_dir) / "log.txt"
+    if not path.is_file():
+        return ""
+    text = path.read_text(errors="replace")
+    if tail is not None:
+        return "\n".join(text.splitlines()[-tail:])
+    return text
+
+
+def _lsf_for(project: Project, stage: str):
+    choice = project.design.flow.get(stage)
+    if choice and choice.lsf is not None:
+        return choice.lsf
+    return project.design.lsf
+
+
+def execute_run(
+    project: Project, run_dir: str | Path, backend: str = "local", wait: bool = True
+) -> ExecState:
+    """Launch a generated run via the chosen backend; persist exec.yaml."""
+    run_dir = Path(run_dir)
+    manifest = load_manifest(run_dir)
+    tool = project.tool(manifest.tool)
+    if tool.launch is None:
+        raise RunError(
+            f"tool '{tool.tool}' has no 'launch:' block — add one so SiliconForge can run it"
+        )
+    cmd = build_launch_command(tool.launch, manifest.script)
+    runner = get_runner(backend)
+    lsf = _lsf_for(project, manifest.stage) if backend == "lsf" else None
+    state = runner.submit(
+        run_dir, cmd, tool.launch, project.design.environment, manifest.run_id, lsf
+    )
+    _dump_yaml(state.model_dump(), run_dir / EXEC_NAME)
+    if wait:
+        state = runner.wait(run_dir, state, tool.launch, interval=0.3 if backend == "local" else 5.0)
+        _dump_yaml(state.model_dump(), run_dir / EXEC_NAME)
+    return state
+
+
+def refresh_exec(project: Project, run_dir: str | Path) -> ExecState | None:
+    """Poll a non-terminal run's backend and persist the updated state."""
+    run_dir = Path(run_dir)
+    state = load_exec_state(run_dir)
+    if state is None or state.status in ("succeeded", "failed"):
+        return state
+    tool = project.tool(load_manifest(run_dir).tool)
+    if tool.launch is None:
+        return state
+    state = get_runner(state.backend).poll(run_dir, state, tool.launch)
+    _dump_yaml(state.model_dump(), run_dir / EXEC_NAME)
+    return state
+
+
+def run_stage(
+    project: Project,
+    stage: str,
+    tool_id: str | None = None,
+    recipe: str | None = None,
+    overrides: dict[str, SlotValue] | None = None,
+    backend: str = "local",
+    wait: bool = True,
+) -> tuple[Path, ExecState, IngestResult | None]:
+    """Generate -> execute -> (on success) ingest."""
+    run_dir, _manifest, _script = generate_run(project, stage, tool_id, recipe, overrides)
+    state = execute_run(project, run_dir, backend, wait)
+    ingest = ingest_run(project, run_dir) if state.status == "succeeded" else None
+    return run_dir, state, ingest
+
+
+def ordered_stages(
+    project: Project, from_stage: str | None = None, to_stage: str | None = None
+) -> list[str]:
+    """Configured stages in pipeline order (by flow.order), optionally sliced."""
+    flows = sorted(project.flows(), key=lambda f: (f.order, f.stage))
+    stages = [f.stage for f in flows if f.stage in project.design.flow]
+    if from_stage and from_stage in stages:
+        stages = stages[stages.index(from_stage):]
+    if to_stage and to_stage in stages:
+        stages = stages[: stages.index(to_stage) + 1]
+    return stages
+
+
+def run_pipeline(
+    project: Project,
+    from_stage: str | None = None,
+    to_stage: str | None = None,
+    backend: str = "local",
+) -> list[dict]:
+    """Run configured stages in order, ingesting + gating between each.
+
+    Halts on the first execution failure or ``stop`` gate — the metric-gated
+    closure loop as automation.
+    """
+    results: list[dict] = []
+    for stage in ordered_stages(project, from_stage, to_stage):
+        run_dir, state, ingest = run_stage(project, stage, backend=backend, wait=True)
+        entry = {
+            "stage": stage,
+            "run_dir": str(run_dir),
+            "exec_status": state.status,
+            "gate_status": ingest.status if ingest else None,
+            "suggestions": ingest.suggestions if ingest else [],
+            "halt": None,
+        }
+        if state.status != "succeeded":
+            entry["halt"] = "execution failed"
+            results.append(entry)
+            break
+        if ingest and ingest.status == "stop":
+            entry["halt"] = "stop gate"
+            results.append(entry)
+            break
+        results.append(entry)
+    return results
 
 
 def _dump_yaml(data: dict, path: Path) -> None:

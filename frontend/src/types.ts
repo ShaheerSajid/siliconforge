@@ -112,6 +112,44 @@ export interface RunSummary {
   status: string | null;
   metrics: Record<string, number | null>;
   suggestions: string[];
+  exec_status: string | null;
+  backend: string | null;
+}
+
+export type ExecStatus = "generated" | "submitted" | "running" | "succeeded" | "failed";
+
+export interface ExecState {
+  backend: string;
+  status: ExecStatus;
+  command: string;
+  job_id: string | null;
+  host: string | null;
+  submitted_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  exit_code: number | null;
+  log: string;
+}
+
+export interface ExecuteResponse {
+  run_id: string;
+  run_dir: string;
+  stage: string;
+  exec: ExecState;
+}
+
+export interface RunExecResponse {
+  exec: ExecState;
+  result: IngestResult | null;
+}
+
+export interface PipelineStageResult {
+  stage: string;
+  run_dir: string;
+  exec_status: string;
+  gate_status: string | null;
+  suggestions: string[];
+  halt: string | null;
 }
 
 export interface GateResult {

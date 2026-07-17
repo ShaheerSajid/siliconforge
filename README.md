@@ -55,18 +55,36 @@ sf runs                                          # dashboard in a table
 sf serve                                         # GUI + API at :8000
 ```
 
-## The three-step loop
+## Run it for you (execution layer)
+
+SiliconForge can also *launch the tool* — locally or on **LSF** — track the job,
+capture the log, and auto-ingest the gates. How a tool is invoked is data (a
+`launch:` block in its YAML), so the runner stays tool-agnostic.
+
+```bash
+sf run    --stage synthesis --backend local      # generate + execute + ingest
+sf submit --stage floorplan --backend lsf        # non-blocking bsub; returns a job id
+sf status runs/floorplan/<id>                    # poll job state
+sf logs   runs/floorplan/<id> --tail 40          # tail the log
+sf pipeline --backend local                      # run configured stages in order,
+                                                 #   halting at the first stop-gate
+```
+
+Site setup (licenses, `module load`, `source …`) goes in `design.yaml` under
+`environment.setup`; LSF queue/cores/resource under `lsf:`. The GUI's **Run** tab
+does the same with a backend selector, live status, streaming log, and gate
+lights; the dashboard has a **Run pipeline** button.
+
+## The loop
 
 1. **Generate** — binds your design + parameters into the chosen tool's mapping
    and writes `runs/<stage>/<run-id>/` with the script, a manifest (every bound
-   value, for audit), and a snapshot of the exact mapping used (reproducible
-   even as mappings evolve).
-2. **Run** — *you* execute the script with your licensed tools, however your
-   team runs them (interactive, LSF, …). Reports land at paths baked into the
-   script.
+   value, for audit), and a snapshot of the exact mapping used.
+2. **Run** — locally or on LSF via `sf run`/`sf submit` (or run the script
+   yourself). Execution state lands in `exec.yaml`, output in `log.txt`.
 3. **Ingest** — SiliconForge parses the reports using the tool's metric
    patterns, evaluates the flow's gates, and surfaces the expert's decision
-   rules. Green means proceed; amber means understand first; red means stop.
+   rules. `sf pipeline` chains all three across stages and stops on a stop-gate.
 
 ## Project layout (files are the source of truth)
 

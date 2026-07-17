@@ -1,10 +1,13 @@
 // Thin typed client over the SiliconForge API.
 
 import type {
+  ExecuteResponse,
   FlowDef,
   IngestResult,
+  PipelineStageResult,
   PreviewResponse,
   RecipeDef,
+  RunExecResponse,
   RunSummary,
   SlotValue,
   Summary,
@@ -70,4 +73,20 @@ export const api = {
       `/api/runs/${stage}/${runId}`,
     ),
   validate: () => request<{ level: string; where: string; message: string }[]>("/api/validate"),
+  execute: (body: {
+    stage: string;
+    tool?: string | null;
+    recipe?: string | null;
+    overrides?: Record<string, SlotValue>;
+    backend: string;
+  }) => request<ExecuteResponse>("/api/runs/execute", { method: "POST", body: JSON.stringify(body) }),
+  runExec: (stage: string, runId: string) =>
+    request<RunExecResponse>(`/api/runs/${stage}/${runId}/exec`),
+  runLog: (stage: string, runId: string, tail?: number) =>
+    request<{ log: string }>(`/api/runs/${stage}/${runId}/log${tail ? `?tail=${tail}` : ""}`),
+  pipeline: (body: { from_stage?: string | null; to_stage?: string | null; backend: string }) =>
+    request<{ stages: PipelineStageResult[] }>("/api/pipeline", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

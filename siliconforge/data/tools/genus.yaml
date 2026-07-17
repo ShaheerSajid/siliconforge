@@ -17,6 +17,11 @@ formatting:
 script:
   epilogue: [exit]
 
+# How SiliconForge launches this tool on a generated script (execution layer).
+launch:
+  executable: genus
+  args: ["-batch", "-files", "{script}"]
+
 stages:
   synthesis:
     groups:

@@ -16,6 +16,10 @@ formatting:
 script:
   epilogue: [exit]
 
+launch:
+  executable: dc_shell
+  args: ["-f", "{script}"]
+
 stages:
   synthesis:
     groups:

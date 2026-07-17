@@ -18,7 +18,18 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
-from ..core import Project, SFError, generate_run, ingest_run, list_runs, resolve_choice
+from ..core import (
+    Project,
+    SFError,
+    execute_run,
+    generate_run,
+    ingest_run,
+    list_runs,
+    read_log,
+    refresh_exec,
+    resolve_choice,
+    run_pipeline,
+)
 from ..core.binding import bind_slots
 from ..core.models import ProjectDef, SlotValue, ToolDef
 from ..core.render import render_script
@@ -41,6 +52,16 @@ class GenerateRequest(PreviewRequest):
 class IngestRequest(BaseModel):
     run_id: str
     stage: str
+
+
+class ExecuteRequest(GenerateRequest):
+    backend: str = "local"
+
+
+class PipelineRequest(BaseModel):
+    from_stage: str | None = None
+    to_stage: str | None = None
+    backend: str = "local"
 
 
 def create_app(project_dir: str | Path = ".") -> FastAPI:
@@ -219,6 +240,59 @@ def create_app(project_dir: str | Path = ".") -> FastAPI:
         except SFError as e:
             raise HTTPException(status_code=400, detail=str(e))
         return result.model_dump()
+
+    @app.post("/api/runs/execute")
+    def execute(req: ExecuteRequest) -> dict[str, Any]:
+        """Generate + launch a run (non-blocking); the GUI polls .../exec."""
+        project = load()
+        try:
+            run_dir, manifest, _ = generate_run(
+                project, req.stage, req.tool, req.recipe, req.overrides
+            )
+            state = execute_run(project, run_dir, backend=req.backend, wait=False)
+        except SFError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {
+            "run_id": manifest.run_id,
+            "run_dir": str(run_dir),
+            "stage": req.stage,
+            "exec": state.model_dump(),
+        }
+
+    @app.get("/api/runs/{stage}/{run_id}/exec")
+    def run_exec(stage: str, run_id: str) -> dict[str, Any]:
+        project = load()
+        run_dir = project.runs_root / stage / run_id
+        try:
+            state = refresh_exec(project, run_dir)
+        except SFError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        if state is None:
+            raise HTTPException(status_code=404, detail="no execution state for this run")
+        # Auto-ingest once the run succeeds so the GUI gets gates in one poll.
+        ingest = None
+        if state.status == "succeeded":
+            try:
+                ingest = ingest_run(project, run_dir)
+            except SFError:
+                ingest = None
+        else:
+            ingest = load_ingest_result(run_dir)
+        return {"exec": state.model_dump(), "result": ingest.model_dump() if ingest else None}
+
+    @app.get("/api/runs/{stage}/{run_id}/log")
+    def run_log(stage: str, run_id: str, tail: int | None = None) -> dict[str, Any]:
+        project = load()
+        return {"log": read_log(project.runs_root / stage / run_id, tail=tail)}
+
+    @app.post("/api/pipeline")
+    def pipeline(req: PipelineRequest) -> dict[str, Any]:
+        project = load()
+        try:
+            results = run_pipeline(project, req.from_stage, req.to_stage, backend=req.backend)
+        except SFError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"stages": results}
 
     @app.get("/api/runs/{stage}/{run_id}")
     def run_detail(stage: str, run_id: str) -> dict[str, Any]:

@@ -47,6 +47,31 @@ class ScriptFraming(SFModel):
     epilogue: list[str] = Field(default_factory=list)
 
 
+class LaunchSpec(SFModel):
+    """How to invoke a tool on a generated script (launch-as-data).
+
+    The runner substitutes ``{script}`` with the run script's filename and runs
+    ``executable`` in the run directory. Success is exit-code based, with an
+    optional list of error regexes that mark failure even on a zero exit.
+    """
+
+    executable: str  # fc_shell | genus | innovus | dc_shell | ...
+    args: list[str] = Field(default_factory=lambda: ["-f", "{script}"])
+    batch: bool = True
+    success_exit_codes: list[int] = Field(default_factory=lambda: [0])
+    error_patterns: list[str] = Field(default_factory=list)
+
+    @field_validator("error_patterns")
+    @classmethod
+    def _valid_regex(cls, v: list[str]) -> list[str]:
+        for p in v:
+            try:
+                re.compile(p)
+            except re.error as e:
+                raise ValueError(f"invalid error_pattern regex {p!r}: {e}")
+        return v
+
+
 class CommandSpec(SFModel):
     """One command: keyword + ordered args. Fully user-editable/extensible."""
 
@@ -121,6 +146,7 @@ class ToolDef(SFModel):
     extends: str | None = None  # reserved for later increments
     formatting: Formatting = Field(default_factory=Formatting)
     script: ScriptFraming = Field(default_factory=ScriptFraming)
+    launch: LaunchSpec | None = None  # how to invoke the tool (execution layer)
     stages: dict[str, StageMapping] = Field(default_factory=dict)
     metrics: dict[str, MetricSpec] = Field(default_factory=dict)
 
@@ -301,12 +327,34 @@ class DesignCore(SFModel):
     upf_files: list[str] = Field(default_factory=list)  # UPF power intent (load_upf)
 
 
+class EnvConfig(SFModel):
+    """Site environment prepended to executed commands.
+
+    Lines are run in a shell before the tool (e.g. ``source /pdk/cadence.sh``,
+    ``module load innovus``, ``export LM_LICENSE_FILE=...``). Empty by default so
+    non-Linux/local runs invoke the executable directly.
+    """
+
+    setup: list[str] = Field(default_factory=list)
+
+
+class LSFConfig(SFModel):
+    """LSF submission parameters for ``bsub`` (site-specific)."""
+
+    queue: str | None = None
+    cores: int = 1
+    resource: str | None = None  # -R "..."
+    project: str | None = None  # -P
+    extra: list[str] = Field(default_factory=list)  # extra bsub args
+
+
 class StageChoice(SFModel):
     """Which tool + recipe a stage uses for this design, plus overrides."""
 
     tool: str
     recipe: str | None = None
     overrides: dict[str, SlotValue] = Field(default_factory=dict)
+    lsf: LSFConfig | None = None  # per-stage LSF override
 
 
 class ProjectDef(SFModel):
@@ -314,6 +362,8 @@ class ProjectDef(SFModel):
     vars: dict[str, str] = Field(default_factory=dict)
     libraries: list[LibraryCorner] = Field(default_factory=list)
     flow: dict[str, StageChoice] = Field(default_factory=dict)
+    environment: EnvConfig = Field(default_factory=EnvConfig)
+    lsf: LSFConfig = Field(default_factory=LSFConfig)
     runs_dir: str = "runs"
 
 
@@ -331,6 +381,21 @@ class RunManifest(SFModel):
     outputs: dict[str, str] = Field(default_factory=dict)
     script: str = "run.tcl"
     mapping_snapshot: str = "mapping.yaml"
+
+
+class ExecState(SFModel):
+    """Execution state of a run (persisted as exec.yaml alongside the manifest)."""
+
+    backend: Literal["local", "lsf"] = "local"
+    status: Literal["generated", "submitted", "running", "succeeded", "failed"] = "generated"
+    command: str = ""
+    job_id: str | None = None
+    host: str | None = None
+    submitted_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    exit_code: int | None = None
+    log: str = "log.txt"
 
 
 class GateResult(SFModel):

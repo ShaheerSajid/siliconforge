@@ -8,9 +8,10 @@ import type { FlowDef, RecipeDef, RunSummary, SlotValue, ToolSummary } from "../
 import MappingTab from "./MappingTab";
 import ParametersTab from "./ParametersTab";
 import ResultsTab from "./ResultsTab";
+import RunTab from "./RunTab";
 import ScriptTab from "./ScriptTab";
 
-type Tab = "parameters" | "mapping" | "script" | "results";
+type Tab = "parameters" | "mapping" | "script" | "run" | "results";
 
 export default function StageWorkspace({ stage, back }: { stage: string; back: () => void }) {
   const { level } = useExpertise();
@@ -111,7 +112,7 @@ export default function StageWorkspace({ stage, back }: { stage: string; back: (
       {notice && <div className="ok-banner">{notice}</div>}
 
       <div className="tabs">
-        {(["parameters", "mapping", "script", "results"] as Tab[]).map((t) => (
+        {(["parameters", "mapping", "script", "run", "results"] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? "tab-on" : ""} onClick={() => setTab(t)}>
             {t[0].toUpperCase() + t.slice(1)}
           </button>
@@ -139,6 +140,9 @@ export default function StageWorkspace({ stage, back }: { stage: string; back: (
           recipe={recipe}
           overrides={overrides}
         />
+      )}
+      {tab === "run" && (
+        <RunTab stage={stage} tool={tool} recipe={recipe} overrides={overrides} />
       )}
       {tab === "results" && (
         <ResultsTab stage={stage} flow={flow} runs={runs} refreshRuns={refreshRuns} />

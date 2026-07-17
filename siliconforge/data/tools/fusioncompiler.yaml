@@ -22,6 +22,10 @@ formatting:
 script:
   epilogue: [exit] # fc_shell -file exits after the script
 
+launch:
+  executable: fc_shell
+  args: ["-file", "{script}"]
+
 stages:
   # ------------------------------------------------------------------ SYNTH
   synthesis:
