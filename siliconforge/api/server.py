@@ -123,7 +123,7 @@ def create_app(project_dir: str | Path = ".") -> FastAPI:
             )
         return {
             "design": project.design.design.model_dump(),
-            "vars": project.design.vars,
+            "vars": project.resolved_design.vars,  # effective PDK vars (tech merged in)
             "stages": stages,
             "project_dir": str(root),
         }

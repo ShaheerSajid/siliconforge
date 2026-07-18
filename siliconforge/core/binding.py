@@ -141,7 +141,8 @@ def bind_slots(
     """
     overrides = overrides or {}
     prev_outputs = prev_outputs or {}
-    variables = project.design.vars
+    design = project.resolved_design  # tech/<pdk>/tech.yaml merged in (vars, libraries)
+    variables = design.vars
     slots: dict[str, SlotValue] = {}
     missing: list[str] = []
 
@@ -152,7 +153,7 @@ def bind_slots(
             value = prev_outputs.get(ispec.from_[len("prev.") :])
         else:
             try:
-                value = _dotted_lookup(project.design, ispec.from_)
+                value = _dotted_lookup(design, ispec.from_)
             except BindError:
                 value = None
             value = expand_vars(value, variables)

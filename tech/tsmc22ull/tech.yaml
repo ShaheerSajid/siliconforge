@@ -1,0 +1,39 @@
+# ============================================================================
+# SiliconForge PDK: TSMC 22nm ULL standard-cell (tcbn22ullbwp30p140, 9-track).
+# Reusable tech bundle — reference it from a design.yaml with:
+#     tech: ../../tech/tsmc22ull/tech.yaml
+# ----------------------------------------------------------------------------
+# Paths under ${PDK} are CONTAINER paths (/mnt/eda = host /media/shaheer/tools),
+# because the Cadence tools execute inside the `tools-local` docker container.
+# The PDK ships as 22nm.zip; it was extracted into a 65nm-style tree at
+# host /media/shaheer/tools/pdk/22nm/stdcell -> container /mnt/eda/pdk/22nm/stdcell.
+# ============================================================================
+tech:
+  name: tsmc22ull
+  node: 22nm
+  process: TSMC 22nm ULL (tcbn22ullbwp30p140, 9-track)
+  description: >-
+    Single-corner (typical, tt 0.8V/25C) 22nm ULL std-cell setup. Unlike 65nm,
+    the tech LEF and cells LEF are SEPARATE files (both fed to Innovus), and the
+    PDK ships no gdsout layer map — so Innovus streamOut (guarded by {gds_map})
+    is skipped; route still emits DEF/netlist/db.
+
+vars:
+  # TSMC 22nm ULL std-cell PDK, as seen INSIDE the container.
+  PDK: /mnt/eda/pdk/22nm/stdcell
+  # No gdsout layer map in this PDK -> gds_map intentionally omitted (GDS skipped).
+
+libraries:
+  - name: tt # typical corner (tcbn22ullbwp30p140tt0p8v25c = 0.8V/25C typical)
+    search_paths: ["${PDK}/lib"]
+    timing_libs: ["${PDK}/lib/tcbn22ullbwp30p140tt0p8v25c.lib"]
+    # Physical views (Innovus). The 22nm tech LEF and cells LEF are SEPARATE:
+    #   tech_lef -> layers/vias, lef_files -> the std-cell macros.
+    # innovus.yaml concatenates both into init_lef_file.
+    tech_lef: "${PDK}/lef/PRTF_Innovus_22nm_9M_6X2ZRDL_9T.11_1a.tlef"
+    lef_files: ["${PDK}/lef/tcbn22ullbwp30p140.lef"]
+    qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
+    # Other corners available in ${PDK}/lib for later MMMC / signoff use:
+    #   fast : tcbn22ullbwp30p140ffg0p88v125c.lib  (ffg, 0.88V, 125C / m40C / 0C)
+    #   slow : tcbn22ullbwp30p140ssg0p72v125c.lib  (ssg, 0.72V, 125C / m40C / 0C)
+    #   RC   : ${PDK}/qrc/qrcTechFile_{cbest,cworst,rcbest,rcworst}

@@ -18,7 +18,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from .errors import LoadError
-from .models import FlowDef, ProjectDef, RecipeDef, ToolDef
+from .models import FlowDef, ProjectDef, RecipeDef, TechDef, ToolDef
 
 PACKAGED_DATA = Path(__file__).resolve().parent.parent / "data"
 
@@ -72,10 +72,28 @@ class Project:
         self.root = Path(root).resolve()
         design_path = self.root / "design.yaml"
         self.project: ProjectDef = _load_model(design_path, ProjectDef)
+        self._tech: TechDef | None = self._load_tech()
         self._flows: dict[str, tuple[FlowDef, Path]] = {}
         self._tools: dict[str, tuple[ToolDef, Path]] = {}
         self._recipes: dict[tuple[str, str], tuple[RecipeDef, Path]] = {}
         self._discover()
+
+    def _tech_path(self) -> Path | None:
+        if not self.project.tech:
+            return None
+        p = Path(self.project.tech)
+        return p if p.is_absolute() else (self.root / p)
+
+    def _load_tech(self) -> TechDef | None:
+        path = self._tech_path()
+        if path is None:
+            return None
+        if not path.is_file():
+            raise LoadError(
+                str(path),
+                f"tech file not found (design.yaml 'tech: {self.project.tech}')",
+            )
+        return _load_model(path, TechDef)
 
     # -- discovery (packaged defaults first, project shadows them) ---------- #
     def _discover(self) -> None:
@@ -100,6 +118,24 @@ class Project:
     @property
     def design(self) -> ProjectDef:
         return self.project
+
+    @property
+    def resolved_design(self) -> ProjectDef:
+        """The project with its ``tech:`` PDK merged in — used for binding.
+
+        ``vars`` and ``libraries`` from the referenced tech file are the base; the
+        project's own inline values override them (per-key for ``vars``, wholesale
+        for ``libraries``). The raw project is left untouched, so ``save_design``
+        never inlines PDK paths back into ``design.yaml``.
+        """
+        if self._tech is None:
+            return self.project
+        return self.project.model_copy(
+            update={
+                "vars": {**self._tech.vars, **self.project.vars},
+                "libraries": self.project.libraries or self._tech.libraries,
+            }
+        )
 
     def flows(self) -> list[FlowDef]:
         return [f for f, _ in self._flows.values()]

@@ -316,6 +316,30 @@ class LibraryCorner(SFModel):
     tluplus_map: str | None = None  # shared -layermap
 
 
+class TechInfo(SFModel):
+    """Human-facing identity of a PDK (metadata only; no paths)."""
+
+    name: str
+    node: str | None = None  # e.g. "22nm"
+    process: str | None = None  # e.g. "TSMC 22nm ULL (tcbn22ullbwp30p140, 9-track)"
+    description: str | None = None
+
+
+class TechDef(SFModel):
+    """A reusable per-PDK bundle: ``tech/<pdk>/tech.yaml``.
+
+    Carries all the site-specific PDK paths + tech settings that used to be
+    inlined into every ``design.yaml``. A project references one via ``tech:``;
+    the loader merges its ``vars`` and ``libraries`` under the project's own (see
+    :meth:`Project.resolved_design`), so flow inputs like ``libraries[0].timing_libs``
+    resolve unchanged.
+    """
+
+    tech: TechInfo
+    vars: dict[str, str] = Field(default_factory=dict)
+    libraries: list["LibraryCorner"] = Field(default_factory=list)
+
+
 class DesignCore(SFModel):
     name: str
     top: str
@@ -423,6 +447,7 @@ class StageChoice(SFModel):
 
 class ProjectDef(SFModel):
     design: DesignCore
+    tech: str | None = None  # path to a tech/<pdk>/tech.yaml, relative to project root
     vars: dict[str, str] = Field(default_factory=dict)
     libraries: list[LibraryCorner] = Field(default_factory=list)
     flow: dict[str, StageChoice] = Field(default_factory=dict)

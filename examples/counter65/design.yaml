@@ -2,9 +2,9 @@
 # SiliconForge project: counter65 — the counter on a REAL TSMC 65nm PDK,
 # driven through Cadence tools running inside the `tools-local` docker container.
 # ----------------------------------------------------------------------------
-# Paths under ${PDK} are CONTAINER paths (/mnt/eda = host /media/shaheer/tools),
-# because the tools execute inside the container. The project tree itself is
-# bind-mounted 1:1, so run dirs need no translation.
+# The PDK (all container paths + library corners) lives in a reusable tech
+# bundle referenced by `tech:` below — see tech/tsmc65/tech.yaml. The project
+# tree is bind-mounted 1:1 into the container, so run dirs need no translation.
 # ============================================================================
 design:
   name: counter65
@@ -15,24 +15,9 @@ design:
   sdc_files:
     - constraints/counter.sdc
 
-vars:
-  # TSMC 65nm std-cell PDK, as seen INSIDE the container (/mnt/eda -> /media/shaheer/tools).
-  PDK: /mnt/eda/pdk/65nm/stdcell
-  # GDS-out layer map (Innovus streamOut). Container path.
-  gds_map: /mnt/eda/pdk/65nm/stdcell/map/PRTF_EDI_N65_gdsout_6X1Z1U.24a.map
-
-libraries:
-  - name: tc # typical corner (tcbn65gplustc = 1.0V/25C typical)
-    search_paths: ["${PDK}/lib"]
-    # Full path: Genus accepts it, and Innovus create_library_set -timing needs it.
-    timing_libs: ["${PDK}/lib/tcbn65gplustc.lib"]
-    # Physical views (Innovus). tcbn65gplus_9lmT2.lef is a COMBINED LEF (tech
-    # layers/vias + the 855 std-cell macros), so it is used alone — adding the
-    # separate PRTF tech LEF would duplicate every via (IMPLF-223). A cells-only
-    # LEF + the PRTF tech LEF would be the alternative if one existed.
-    tech_lef: "${PDK}/lef/tcbn65gplus_9lmT2.lef"
-    lef_files: []
-    qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
+# PDK bundle: vars (PDK, gds_map) + library corners come from here.
+# Inline `vars:` / `libraries:` here would override the tech's, if ever needed.
+tech: ../../tech/tsmc65/tech.yaml
 
 # Execution environment: run tools inside the container via `docker exec`,
 # sourcing the csh tool setup first (backend: docker).

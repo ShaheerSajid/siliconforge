@@ -1,0 +1,34 @@
+# ============================================================================
+# SiliconForge PDK: TSMC 65nm G+ standard-cell (tcbn65gplus, 9-track).
+# Reusable tech bundle — reference it from a design.yaml with:
+#     tech: ../../tech/tsmc65/tech.yaml
+# ----------------------------------------------------------------------------
+# Paths under ${PDK} are CONTAINER paths (/mnt/eda = host /media/shaheer/tools),
+# because the Cadence tools execute inside the `tools-local` docker container.
+# ============================================================================
+tech:
+  name: tsmc65
+  node: 65nm
+  process: TSMC 65nm G+ (tcbn65gplus, 9-track)
+  description: >-
+    Single-corner (typical) 65nm std-cell setup used by the counter65 demo,
+    driven through Genus + Innovus in docker.
+
+vars:
+  # TSMC 65nm std-cell PDK, as seen INSIDE the container (/mnt/eda -> /media/shaheer/tools).
+  PDK: /mnt/eda/pdk/65nm/stdcell
+  # GDS-out layer map (Innovus streamOut). Container path.
+  gds_map: /mnt/eda/pdk/65nm/stdcell/map/PRTF_EDI_N65_gdsout_6X1Z1U.24a.map
+
+libraries:
+  - name: tc # typical corner (tcbn65gplustc = 1.0V/25C typical)
+    search_paths: ["${PDK}/lib"]
+    # Full path: Genus accepts it, and Innovus create_library_set -timing needs it.
+    timing_libs: ["${PDK}/lib/tcbn65gplustc.lib"]
+    # Physical views (Innovus). tcbn65gplus_9lmT2.lef is a COMBINED LEF (tech
+    # layers/vias + the std-cell macros), so it is used alone — adding the separate
+    # PRTF tech LEF would duplicate every via. A cells-only LEF + the PRTF tech LEF
+    # would be the alternative if one existed.
+    tech_lef: "${PDK}/lef/tcbn65gplus_9lmT2.lef"
+    lef_files: []
+    qrc_tech: "${PDK}/qrc/qrcTechFile_typ"

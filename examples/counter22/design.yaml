@@ -1,0 +1,53 @@
+# ============================================================================
+# SiliconForge project: counter22 — the same MAC as counter65, but on a REAL
+# TSMC 22nm ULL PDK, driven through Cadence tools inside `tools-local` (docker).
+# ----------------------------------------------------------------------------
+# The PDK (container paths + library corner) lives in a reusable tech bundle
+# referenced by `tech:` below — see tech/tsmc22ull/tech.yaml.
+#
+# NOTE: the 22nm PDK ships no gdsout layer map, so Innovus streamOut (guarded by
+# {gds_map}) is skipped — route emits DEF/netlist/db but no GDS. Supply a
+# gds_map var to enable GDS.
+# ============================================================================
+design:
+  name: counter22
+  top: counter
+  rtl_language: systemverilog
+  rtl_files:
+    - rtl/counter.sv
+  sdc_files:
+    - constraints/counter.sdc
+
+# PDK bundle: vars (PDK) + library corner (tt 0.8V/25C) come from here.
+tech: ../../tech/tsmc22ull/tech.yaml
+
+# Execution environment: run tools inside the container via `docker exec`,
+# sourcing the csh tool setup first (backend: docker). See counter65 for the
+# locale / faketime notes — the same image (eda:latest) is used.
+environment:
+  docker:
+    container: tools-local
+    shell: csh
+  setup:
+    - "source /root/.cshrc"
+  command_prefix: ["faketime", "2022-09-01"]
+
+flow:
+  synthesis:
+    tool: genus
+    recipe: balanced
+    overrides:
+      max_paths: 20
+  floorplan: { tool: innovus }
+  place: { tool: innovus }
+  cts: { tool: innovus }
+  route: { tool: innovus }
+
+# DFT / scan for the whole design (same as counter65). enable:false -> plain flops.
+dft:
+  enable: true
+  scan_style: muxed_scan
+  scan_enable_port: scan_en
+  reorder: true
+
+runs_dir: runs
