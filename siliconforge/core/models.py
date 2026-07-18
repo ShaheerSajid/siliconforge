@@ -327,15 +327,34 @@ class DesignCore(SFModel):
     upf_files: list[str] = Field(default_factory=list)  # UPF power intent (load_upf)
 
 
+class DockerConfig(SFModel):
+    """Run tools inside a container (``--backend docker``).
+
+    The tool env often lives in a login shell the container sets up (e.g. Cadence
+    on this site is configured in csh via ``source /root/.cshrc``), so ``shell``
+    defaults to that and :class:`EnvConfig.setup` supplies the source line. The
+    runner wraps the command as
+    ``docker exec -w <run_dir> <container> <shell> -c '<setup>; <cmd>'``. Because
+    the project tree is bind-mounted 1:1 into the container, the host run-dir path
+    is valid inside it with no translation.
+    """
+
+    container: str
+    shell: str = "bash"
+    exec_flags: list[str] = Field(default_factory=list)  # extra `docker exec` flags
+
+
 class EnvConfig(SFModel):
     """Site environment prepended to executed commands.
 
-    Lines are run in a shell before the tool (e.g. ``source /pdk/cadence.sh``,
+    Lines are run in a shell before the tool (e.g. ``source /root/.cshrc``,
     ``module load innovus``, ``export LM_LICENSE_FILE=...``). Empty by default so
-    non-Linux/local runs invoke the executable directly.
+    non-Linux/local runs invoke the executable directly. When ``docker`` is set the
+    run executes inside that container (see :class:`DockerConfig`).
     """
 
     setup: list[str] = Field(default_factory=list)
+    docker: DockerConfig | None = None
 
 
 class LSFConfig(SFModel):
@@ -386,7 +405,7 @@ class RunManifest(SFModel):
 class ExecState(SFModel):
     """Execution state of a run (persisted as exec.yaml alongside the manifest)."""
 
-    backend: Literal["local", "lsf"] = "local"
+    backend: Literal["local", "lsf", "docker"] = "local"
     status: Literal["generated", "submitted", "running", "succeeded", "failed"] = "generated"
     command: str = ""
     job_id: str | None = None

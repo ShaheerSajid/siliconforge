@@ -104,6 +104,7 @@ export default function RunTab({
           Backend:{" "}
           <select value={backend} onChange={(e) => setBackend(e.target.value)} disabled={!terminal && !!exec}>
             <option value="local">Local</option>
+            <option value="docker">Docker (container)</option>
             <option value="lsf">LSF (bsub)</option>
           </select>
         </label>

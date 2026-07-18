@@ -1,0 +1,52 @@
+# ============================================================================
+# SiliconForge project: counter65 — the counter on a REAL TSMC 65nm PDK,
+# driven through Cadence tools running inside the `tools-local` docker container.
+# ----------------------------------------------------------------------------
+# Paths under ${PDK} are CONTAINER paths (/mnt/eda = host /media/shaheer/tools),
+# because the tools execute inside the container. The project tree itself is
+# bind-mounted 1:1, so run dirs need no translation.
+# ============================================================================
+design:
+  name: counter65
+  top: counter
+  rtl_language: systemverilog
+  rtl_files:
+    - rtl/counter.sv
+  sdc_files:
+    - constraints/counter.sdc
+
+vars:
+  # TSMC 65nm std-cell PDK, as seen INSIDE the container (/mnt/eda -> /media/shaheer/tools).
+  PDK: /mnt/eda/pdk/65nm/stdcell
+
+libraries:
+  - name: tc # typical corner (tcbn65gplustc = 1.0V/25C typical)
+    search_paths: ["${PDK}/lib"]
+    timing_libs: [tcbn65gplustc.lib]
+    # Physical views (used from floorplan onward by Innovus)
+    tech_lef: "${PDK}/lef/PRTF_EDI_N65_9M_6X1Z1U_RDL.24a.tlef"
+    lef_files: ["${PDK}/lef/tcbn65gplus_9lmT2.lef"]
+    qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
+
+# Execution environment: run tools inside the container via `docker exec`,
+# sourcing the csh tool setup first (backend: docker).
+environment:
+  docker:
+    container: tools-local
+    shell: csh
+  setup:
+    - "source /root/.cshrc"
+
+flow:
+  synthesis:
+    tool: genus
+    recipe: balanced
+    overrides:
+      max_paths: 20
+  # P&R stages are added once tools/innovus.yaml is populated (milestone 2):
+  # floorplan: { tool: innovus }
+  # place:     { tool: innovus }
+  # cts:       { tool: innovus }
+  # route:     { tool: innovus }
+
+runs_dir: runs

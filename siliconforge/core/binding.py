@@ -10,7 +10,9 @@ missing — a junior-facing feature, not an afterthought.
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 from typing import Any
 
 from .errors import BindError
@@ -19,6 +21,29 @@ from .models import FlowDef, ParamSpec, SlotValue, StageChoice
 
 _VAR_RE = re.compile(r"\$\{([A-Za-z_]\w*)\}")
 _SLOT_RE = re.compile(r"\{([A-Za-z_][\w.]*)\}")
+
+# Design inputs that name files/dirs on disk. When a run executes, its cwd is the
+# run directory, so these must be resolved to absolute paths (relative to the
+# project root) or the tool won't find them. Basename-style ``timing_libs`` are
+# deliberately excluded — they resolve via the library search path.
+_PATH_INPUT_RE = re.compile(
+    r"^design\.(rtl_files|sdc_files|include_dirs|upf_files)$"
+    r"|^libraries\[\d+\]\.(search_paths|tech_lef|lef_files|qrc_tech"
+    r"|ndm_ref_libs|tech_file|tluplus_max|tluplus_min|tluplus_map)$"
+)
+
+
+def _absolutize(value: SlotValue, root: Path) -> SlotValue:
+    """Make relative path(s) absolute against the project root; leave the rest."""
+
+    def one(p: SlotValue) -> SlotValue:
+        if isinstance(p, str) and p and not os.path.isabs(p):
+            return os.path.join(str(root), p)
+        return p
+
+    if isinstance(value, list):
+        return [one(v) for v in value]
+    return one(value)
 
 
 def expand_vars(value: SlotValue, variables: dict[str, str]) -> SlotValue:
@@ -101,8 +126,14 @@ def bind_slots(
     flow: FlowDef,
     choice: StageChoice,
     overrides: dict[str, SlotValue] | None = None,
+    resolve_paths: bool = False,
 ) -> dict[str, SlotValue]:
-    """Produce the full slot map for one stage run."""
+    """Produce the full slot map for one stage run.
+
+    ``resolve_paths`` absolutizes design input file paths against the project root
+    — used by ``generate_run`` so the emitted script works from the run directory.
+    Preview leaves them relative (illustrative).
+    """
     overrides = overrides or {}
     variables = project.design.vars
     slots: dict[str, SlotValue] = {}
@@ -115,6 +146,8 @@ def bind_slots(
         except BindError:
             value = None
         value = expand_vars(value, variables)
+        if resolve_paths and value and _PATH_INPUT_RE.match(ispec.from_):
+            value = _absolutize(value, project.root)
         if ispec.required and not value:
             missing.append(f"input '{name}' (from {ispec.from_} — set it in design.yaml)")
         slots[name] = value

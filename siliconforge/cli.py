@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--tool", default=None)
         p.add_argument("--recipe", default=None)
         p.add_argument("--set", action="append", default=[], metavar="PARAM=VALUE")
-        p.add_argument("--backend", default="local", choices=["local", "lsf"])
+        p.add_argument("--backend", default="local", choices=["local", "lsf", "docker"])
         p.set_defaults(func=fn)
 
     p = sub.add_parser("status", help="show a run's execution status")

@@ -71,17 +71,22 @@ stages:
 
 # How to pull canonical metrics out of THIS tool's report text.
 # first capture group = the value; scale converts to the canonical unit.
+# Patterns verified against real Genus 20.10 output on TSMC 65nm.
 metrics:
   worst_slack_ns:
     from: rpt.timing
-    pattern: 'Timing slack\s*:\s*(-?[\d.]+)\s*ps'
+    # report_timing: "Path 1: MET (1492 ps) ..." — path 1 is the worst path.
+    pattern: 'Path 1:\s+\w+\s+\(\s*(-?[\d.]+)\s*ps\)'
     unit: ns
     scale: 0.001 # Genus prints ps
   cell_area_um2:
     from: rpt.area
-    pattern: '^\S+\s+\d+\s+([\d.]+)\s+[\d.]+\s+[\d.]+\s*$'
+    # report_area data row: "<top>  <cellcount>  <cell_area>  <net_area>  <total_area>"
+    pattern: '^\s*\S+\s+\d+\s+([\d.]+)\s+[\d.]+\s+[\d.]+'
     unit: um2
   total_power_mw:
     from: rpt.power
-    pattern: '^\s*Total:\s+[\d.]+\s+[\d.]+\s+([\d.]+)'
+    # report_power (Unit: W): "Subtotal <leak> <int> <sw> <total> ..." — 4th col = total.
+    pattern: '^\s*Subtotal\s+(?:[\d.eE+-]+\s+){3}([\d.eE+-]+)'
     unit: mW
+    scale: 1000.0 # report is in Watts -> mW

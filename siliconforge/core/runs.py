@@ -84,7 +84,9 @@ def generate_run(
     flow = project.flow(stage)
     choice = resolve_choice(project, stage, tool_id, recipe)
     tool = project.tool(choice.tool)
-    slots = bind_slots(project, flow, choice, overrides)
+    # resolve_paths: the script runs with cwd=<run_dir>, so input files must be
+    # absolute (relative to the project root) to be found.
+    slots = bind_slots(project, flow, choice, overrides, resolve_paths=True)
 
     runs_stage_dir = project.runs_root / stage
     run_id = _next_run_id(runs_stage_dir, stage, tool.tool)

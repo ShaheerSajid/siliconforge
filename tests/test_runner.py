@@ -13,8 +13,9 @@ import pytest
 import yaml
 
 from siliconforge.core import Project, execute_run, run_pipeline, run_stage
-from siliconforge.core.models import EnvConfig, LaunchSpec
-from siliconforge.core.runners import LocalRunner, build_launch_command
+from siliconforge.core.errors import RunError
+from siliconforge.core.models import DockerConfig, EnvConfig, LaunchSpec
+from siliconforge.core.runners import DockerRunner, LocalRunner, build_launch_command
 from siliconforge.core.runs import load_exec_state
 
 STUB = Path(__file__).resolve().parent / "stub_tool.py"
@@ -102,6 +103,34 @@ def test_env_setup_absent_runs_directly(tmp_path: Path) -> None:
     # No environment.setup -> the executable is invoked directly (works on Windows).
     state = _run_local(tmp_path, "print('ok')")
     assert state.status == "succeeded"
+
+
+# --------------------------------------------------------------------------- #
+# DockerRunner (arg wrapping only — no container needed)
+# --------------------------------------------------------------------------- #
+def test_docker_runner_wraps_in_docker_exec(tmp_path: Path) -> None:
+    env = EnvConfig(
+        setup=["source /root/.cshrc"],
+        docker=DockerConfig(container="tools-local", shell="csh"),
+    )
+    argv = DockerRunner()._build_argv(tmp_path, ["genus", "-batch", "-files", "run.tcl"], env)
+    assert argv == [
+        "docker", "exec", "-w", str(tmp_path.resolve()), "tools-local", "csh", "-c",
+        "source /root/.cshrc; genus -batch -files run.tcl",
+    ]
+
+
+def test_docker_runner_exec_flags_precede_container(tmp_path: Path) -> None:
+    env = EnvConfig(docker=DockerConfig(container="c", shell="bash", exec_flags=["-u", "shaheer"]))
+    argv = DockerRunner()._build_argv(tmp_path, ["innovus"], env)
+    assert argv[:2] == ["docker", "exec"]
+    assert argv[argv.index("-u") + 1] == "shaheer"
+    assert argv.index("-u") < argv.index("c")  # flags before the container name
+
+
+def test_docker_runner_requires_container(tmp_path: Path) -> None:
+    with pytest.raises(RunError, match="environment.docker.container"):
+        DockerRunner()._build_argv(tmp_path, ["genus"], EnvConfig())  # docker unset
 
 
 # --------------------------------------------------------------------------- #

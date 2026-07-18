@@ -89,23 +89,27 @@ class LocalRunner(Runner):
     name = "local"
     _procs: dict[str, subprocess.Popen] = {}  # keyed by resolved run dir
 
+    def _build_argv(self, run_dir: Path, cmd: list[str], env: EnvConfig) -> list[str]:
+        """The concrete process to launch — subclasses wrap this (e.g. docker)."""
+        return _shell_wrap(cmd, env.setup)
+
     def submit(self, run_dir, cmd, launch, env, run_id, lsf=None) -> ExecState:
         run_dir = Path(run_dir)
-        argv = _shell_wrap(cmd, env.setup)
+        argv = self._build_argv(run_dir, cmd, env)
         log = run_dir / LOG_NAME
         # Popen keeps the file handle open for the child's lifetime.
         proc = subprocess.Popen(  # noqa: S603
             argv, cwd=str(run_dir), stdout=open(log, "w"), stderr=subprocess.STDOUT
         )
-        LocalRunner._procs[str(run_dir.resolve())] = proc
+        self._procs[str(run_dir.resolve())] = proc
         return ExecState(
-            backend="local", status="running", command=shlex.join(argv),
+            backend=self.name, status="running", command=shlex.join(argv),
             host="localhost", submitted_at=_now(), started_at=_now(), log=LOG_NAME,
         )
 
     def poll(self, run_dir, state, launch) -> ExecState:
         run_dir = Path(run_dir)
-        proc = LocalRunner._procs.get(str(run_dir.resolve()))
+        proc = self._procs.get(str(run_dir.resolve()))
         if proc is None:
             return state  # not tracked in this process; trust persisted state
         rc = proc.poll()
@@ -118,8 +122,33 @@ class LocalRunner(Runner):
             run_dir / LOG_NAME, launch.error_patterns
         )
         state.status = "succeeded" if ok else "failed"
-        LocalRunner._procs.pop(str(run_dir.resolve()), None)
+        self._procs.pop(str(run_dir.resolve()), None)
         return state
+
+
+class DockerRunner(LocalRunner):
+    """Run the tool inside a container via ``docker exec`` (``env.docker``).
+
+    Reuses LocalRunner's subprocess tracking: the local process we Popen *is* the
+    ``docker exec``, so its exit code and lifetime mirror the tool's. The run dir
+    is bind-mounted 1:1 into the container, so its host path is valid as ``-w``.
+    """
+
+    name = "docker"
+    _procs: dict[str, subprocess.Popen] = {}  # own registry, keyed by resolved run dir
+
+    def _build_argv(self, run_dir: Path, cmd: list[str], env: EnvConfig) -> list[str]:
+        if env.docker is None:
+            raise RunError(
+                "backend 'docker' needs environment.docker.container in design.yaml"
+            )
+        d = env.docker
+        # Setup lines (e.g. 'source /root/.cshrc') then the tool, in one shell -c.
+        inner = "; ".join(list(env.setup) + [shlex.join(cmd)])
+        return [
+            "docker", "exec", "-w", str(run_dir.resolve()),
+            *d.exec_flags, d.container, d.shell, "-c", inner,
+        ]
 
 
 class LSFRunner(Runner):
@@ -182,7 +211,11 @@ class LSFRunner(Runner):
         return state
 
 
-_RUNNERS: dict[str, Runner] = {"local": LocalRunner(), "lsf": LSFRunner()}
+_RUNNERS: dict[str, Runner] = {
+    "local": LocalRunner(),
+    "lsf": LSFRunner(),
+    "docker": DockerRunner(),
+}
 
 
 def get_runner(backend: str) -> Runner:
