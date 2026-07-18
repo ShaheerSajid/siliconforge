@@ -39,12 +39,12 @@ params:
     type: int
     default: 9
     level: standard
-    doc: "Top routing metal layer (setNanoRouteMode -routeTopRoutingLayer)"
+    doc: "Top routing metal layer. Innovus only (setNanoRouteMode -routeTopRoutingLayer); Fusion Compiler takes layer limits from the tech/NDM setup."
   route_bottom_layer:
     type: int
     default: 1
     level: standard
-    doc: "Bottom routing metal layer (setNanoRouteMode -routeBottomRoutingLayer)"
+    doc: "Bottom routing metal layer. Innovus only (setNanoRouteMode -routeBottomRoutingLayer)."
 
 reports:
   global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }

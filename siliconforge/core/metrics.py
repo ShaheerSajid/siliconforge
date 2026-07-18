@@ -9,9 +9,16 @@ tool-agnostic while parsing stays tool-accurate.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from .models import MetricSpec
+
+
+@lru_cache(maxsize=256)
+def _compiled(pattern: str) -> re.Pattern:
+    """Patterns repeat across every ingest — compile once."""
+    return re.compile(pattern, re.MULTILINE)
 
 
 def extract_metrics(
@@ -40,7 +47,7 @@ def extract_metrics(
         if text is None:
             metrics[name] = None
             continue
-        m = re.search(spec.pattern, text, re.MULTILINE)
+        m = _compiled(spec.pattern).search(text)
         if not m:
             metrics[name] = None
             continue

@@ -16,6 +16,7 @@ Principles encoded here:
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Literal
 
@@ -24,8 +25,25 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 # Slot values that can be bound into commands.
 SlotValue = str | int | float | bool | list[str] | None
 
-_CHECK_RE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
-_WHEN_RE = re.compile(r"^\s*([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
+# Number: plain decimal or scientific notation (timing/leakage thresholds like 1e-9).
+_NUM = r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+_CHECK_RE = re.compile(rf"^\s*(>=|<=|==|!=|>|<)\s*({_NUM})\s*$")
+_WHEN_RE = re.compile(rf"^\s*([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*({_NUM})\s*$")
+
+
+def _compare(value: float, op: str, num: float) -> bool:
+    """Comparator for gates/decisions. ==/!= use a tolerance — report values are
+    parsed floats, and exact float equality is fragile against rounding."""
+    if op == "==":
+        return math.isclose(value, num, rel_tol=1e-9, abs_tol=1e-12)
+    if op == "!=":
+        return not math.isclose(value, num, rel_tol=1e-9, abs_tol=1e-12)
+    return {
+        ">=": value >= num,
+        "<=": value <= num,
+        ">": value > num,
+        "<": value < num,
+    }[op]
 
 
 class SFModel(BaseModel):
@@ -79,7 +97,18 @@ class CommandSpec(SFModel):
     cmd: str
     args: list[str | int | float] = Field(default_factory=list)
     enabled: bool = True
-    when: str | None = None  # "{slot}": skip the command if slot is empty/unset
+    when: str | None = None  # "{slot}": skip if slot empty/unset; "!{slot}": inverse
+
+    @field_validator("when")
+    @classmethod
+    def _when_is_slot_ref(cls, v: str | None) -> str | None:
+        # A bare literal (e.g. 'when: enabled') is always truthy and the guard
+        # silently never skips — reject the typo at load time.
+        if v is not None and not re.fullmatch(r"!?\{[A-Za-z_][\w.]*\}", v.strip()):
+            raise ValueError(
+                f"when must be a slot guard like '{{slot}}' or '!{{slot}}' (got {v!r})"
+            )
+        return v
     foreach: str | None = None  # list slot: emit once per element, element = {item}
     note: str | None = None  # per-command rationale, shown in the GUI
 
@@ -207,14 +236,7 @@ class GateSpec(SFModel):
         m = _CHECK_RE.match(self.check)
         assert m  # validated at load
         op, num = m.group(1), float(m.group(2))
-        return {
-            ">=": value >= num,
-            "<=": value <= num,
-            ">": value > num,
-            "<": value < num,
-            "==": value == num,
-            "!=": value != num,
-        }[op]
+        return _compare(value, op, num)
 
 
 class DecisionSpec(SFModel):
@@ -241,14 +263,7 @@ class DecisionSpec(SFModel):
         m = _WHEN_RE.match(self.when)
         assert m
         op, num = m.group(2), float(m.group(3))
-        return {
-            ">=": value >= num,
-            "<=": value <= num,
-            ">": value > num,
-            "<": value < num,
-            "==": value == num,
-            "!=": value != num,
-        }[op]
+        return _compare(value, op, num)
 
 
 class Knowledge(SFModel):
@@ -279,6 +294,10 @@ class FlowDef(SFModel):
         for kind, names in (
             ("inputs", self.inputs),
             ("params", self.params),
+            # Report/output slots share the same namespace at bind time — a
+            # collision would silently overwrite a bound input/param.
+            ("reports", [s.slot for s in self.reports.values()]),
+            ("outputs", [s.slot for s in self.outputs.values()]),
         ):
             for name in names:
                 if name in seen:
@@ -481,6 +500,7 @@ class ExecState(SFModel):
     status: Literal["generated", "submitted", "running", "succeeded", "failed"] = "generated"
     command: str = ""
     job_id: str | None = None
+    pid: int | None = None  # local/docker child pid — lets a NEW process reap orphans
     host: str | None = None
     submitted_at: str | None = None
     started_at: str | None = None

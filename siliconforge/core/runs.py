@@ -11,7 +11,6 @@ ingest:    parse reports via the tool's metric patterns -> metrics.yaml, evaluat
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -31,6 +30,8 @@ from .models import (
 )
 from .render import render_script
 from .runners import build_launch_command, get_runner
+from .util import dump_yaml as _dump_yaml
+from .util import now_iso as _now
 
 SCRIPT_NAME = "run.tcl"
 MANIFEST_NAME = "manifest.yaml"
@@ -38,10 +39,6 @@ SNAPSHOT_NAME = "mapping.yaml"
 METRICS_NAME = "metrics.yaml"
 GATES_NAME = "gates.yaml"
 EXEC_NAME = "exec.yaml"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def stage_hooks(project: Project, stage: str, tool_id: str):
@@ -67,6 +64,7 @@ def resolve_choice(
         tool=tool,
         recipe=recipe if recipe is not None else (base.recipe if base else None),
         overrides=base.overrides if base else {},
+        lsf=base.lsf if base else None,  # keep the returned choice authoritative
     )
 
 
@@ -81,12 +79,29 @@ def _next_run_id(runs_stage_dir: Path, stage: str, tool: str) -> str:
     return f"{stage}-{tool}-{highest + 1:04d}"
 
 
+def _handoff_ok(run_dir: Path, manifest: RunManifest) -> bool:
+    """Is this run a valid handoff source?
+
+    Manifest outputs are written at GENERATE time, so they say nothing about
+    whether the run ever produced them. Accept a run only if it executed
+    successfully, or (manual execution — no exec.yaml) its output files actually
+    exist on disk. A failed/running run is never a source.
+    """
+    if not manifest.outputs:
+        return False
+    exec_state = load_exec_state(run_dir)
+    if exec_state is not None:
+        return exec_state.status == "succeeded"
+    return all((run_dir / rel).exists() for rel in manifest.outputs.values())
+
+
 def _prev_outputs(project: Project, stage: str) -> dict[str, str]:
     """Absolute output paths handed off from the preceding stage's newest run.
 
     Walks stages with a smaller ``flow.order`` (nearest first) and returns the
-    ``manifest.outputs`` (slot -> absolute path) of the newest run that has them,
-    preferring a successfully-executed run. Empty if there is no prior run yet.
+    ``manifest.outputs`` (slot -> absolute path) of the newest VALID run (see
+    :func:`_handoff_ok`). Scans run dirs directly (manifest + exec only) instead
+    of ``list_runs`` — no need to load ingest results for every historical run.
     """
     cur_order = project.flow(stage).order
     earlier = sorted(
@@ -95,20 +110,53 @@ def _prev_outputs(project: Project, stage: str) -> dict[str, str]:
         reverse=True,
     )
     for flow in earlier:
-        runs = list_runs(project, flow.stage)  # newest first
-        runs.sort(key=lambda r: (r.get("exec_status") == "succeeded", r["created"]), reverse=True)
-        for r in runs:
-            run_dir = Path(r["path"])
+        stage_dir = project.runs_root / flow.stage
+        if not stage_dir.is_dir():
+            continue
+        candidates = []
+        for run_dir in (p for p in stage_dir.iterdir() if p.is_dir()):
             try:
                 manifest = load_manifest(run_dir)
             except RunError:
                 continue
-            if manifest.outputs:
+            candidates.append((manifest.created, run_dir, manifest))
+        for _, run_dir, manifest in sorted(
+            candidates, key=lambda c: (c[0], c[1].name), reverse=True
+        ):  # newest first
+            if _handoff_ok(run_dir, manifest):
                 return {
                     slot: str((run_dir / rel).resolve())
                     for slot, rel in manifest.outputs.items()
                 }
     return {}
+
+
+def preview_stage(
+    project: Project,
+    stage: str,
+    tool_id: str | None = None,
+    recipe: str | None = None,
+    overrides: dict[str, SlotValue] | None = None,
+) -> dict:
+    """Render a stage without creating a run — the one preview path (CLI + API).
+
+    Paths stay relative (illustrative); ``generate_run`` is the resolving twin.
+    """
+    flow = project.flow(stage)
+    choice = resolve_choice(project, stage, tool_id, recipe)
+    tool = project.tool(choice.tool)
+    slots = bind_slots(project, flow, choice, overrides)
+    script = render_script(
+        tool, flow, slots, design_name=project.design.design.name,
+        hooks=stage_hooks(project, stage, tool.tool),
+    )
+    return {
+        "stage": stage,
+        "tool": choice.tool,
+        "recipe": choice.recipe,
+        "script": script,
+        "params": {name: slots.get(name) for name in flow.params},
+    }
 
 
 def generate_run(
@@ -131,15 +179,24 @@ def generate_run(
     )
 
     runs_stage_dir = project.runs_root / stage
-    run_id = _next_run_id(runs_stage_dir, stage, tool.tool)
     created = _now()
+    # Scan-then-mkdir races with concurrent generators (two callers can compute
+    # the same id); mkdir(exist_ok=False) is the atomic arbiter — on collision,
+    # rescan and try the next id.
+    for _attempt in range(20):
+        run_id = _next_run_id(runs_stage_dir, stage, tool.tool)
+        run_dir = runs_stage_dir / run_id
+        try:
+            run_dir.mkdir(parents=True, exist_ok=False)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise RunError(f"could not allocate a run id under {runs_stage_dir} (20 collisions)")
     script = render_script(
         tool, flow, slots, design_name=project.design.design.name,
         run_id=run_id, created=created, hooks=stage_hooks(project, stage, tool.tool),
     )
-
-    run_dir = runs_stage_dir / run_id
-    run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / SCRIPT_NAME).write_text(script)
 
     reports = {spec.slot: str(slots[spec.slot]) for spec in flow.reports.values()}
@@ -378,9 +435,3 @@ def run_pipeline(
             break
         results.append(entry)
     return results
-
-
-def _dump_yaml(data: dict, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as fh:
-        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True)

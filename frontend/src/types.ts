@@ -30,14 +30,24 @@ export interface MetricSpec {
   scale: number;
 }
 
+export interface LaunchSpec {
+  executable: string;
+  args: string[];
+  batch: boolean;
+  success_exit_codes: number[];
+  error_patterns: string[];
+}
+
 export interface ToolDef {
   tool: string;
   display_name: string;
   vendor?: string | null;
   language: string;
   version_note?: string | null;
+  extends?: string | null;
   formatting: { list_style: string; path_style: string };
   script: { prologue: string[]; epilogue: string[] };
+  launch?: LaunchSpec | null;
   stages: Record<string, StageMapping>;
   metrics: Record<string, MetricSpec>;
 }
@@ -81,6 +91,7 @@ export interface DecisionSpec {
 export interface FlowDef {
   stage: string;
   title?: string | null;
+  order: number;
   group_order: string[];
   group_docs: Record<string, string>;
   inputs: Record<string, { from: string; required: boolean }>;
@@ -141,6 +152,57 @@ export interface ExecuteResponse {
 export interface RunExecResponse {
   exec: ExecState;
   result: IngestResult | null;
+  ingest_error?: string | null; // run succeeded but its reports failed to parse
+}
+
+// ------------------------- design.yaml / tech.yaml ------------------------- //
+export interface LibraryCorner {
+  name: string;
+  search_paths: string[];
+  timing_libs: string[];
+  lef_files: string[];
+  tech_lef?: string | null;
+  qrc_tech?: string | null;
+  ndm_ref_libs: string[];
+  tech_file?: string | null;
+  tluplus_max?: string | null;
+  tluplus_min?: string | null;
+  tluplus_map?: string | null;
+}
+
+export interface DesignDoc {
+  design: {
+    name: string;
+    top: string;
+    rtl_language: string;
+    rtl_files: string[];
+    include_dirs: string[];
+    defines: Record<string, string>;
+    sdc_files: string[];
+    upf_files: string[];
+  };
+  tech?: string | null; // path to a tech/<pdk>/tech.yaml bundle
+  vars: Record<string, string>;
+  libraries: LibraryCorner[];
+  flow: Record<string, { tool: string; recipe: string | null; overrides: Record<string, unknown> }>;
+  environment?: Record<string, unknown>;
+  lsf?: Record<string, unknown>;
+  dft?: Record<string, unknown>;
+  hooks?: Record<string, unknown>[];
+  runs_dir: string;
+}
+
+export interface TechDef {
+  tech: { name: string; node?: string | null; process?: string | null; description?: string | null };
+  vars: Record<string, string>;
+  libraries: LibraryCorner[];
+}
+
+export interface TechResponse {
+  path: string | null;
+  tech: TechDef | null;
+  resolved_vars: Record<string, string>;
+  resolved_libraries: LibraryCorner[];
 }
 
 export interface PipelineStageResult {
@@ -192,7 +254,9 @@ export interface Summary {
     sdc_files: string[];
     upf_files: string[];
   };
-  vars: Record<string, string>;
+  vars: Record<string, string>; // effective (tech-merged) vars
+  tech_path: string | null;
+  tech_name: string | null;
   stages: StageStatus[];
   project_dir: string;
 }

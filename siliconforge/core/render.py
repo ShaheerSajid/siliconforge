@@ -11,9 +11,9 @@ from __future__ import annotations
 import re
 
 from .errors import RenderError
+from .util import SLOT_RE as _SLOT_RE
 from .models import CommandSpec, FlowDef, HookSpec, SlotValue, ToolDef
 
-_SLOT_RE = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
 # Sentinels for '{{'/'}}' escapes (literal braces for Tcl) during slot parsing.
 _LB, _RB = "\x00", "\x01"

@@ -36,7 +36,7 @@ params:
     type: float
     default: 0.10
     level: guided
-    doc: "Target global clock skew (ns) for clock_opt"
+    doc: "Target global clock skew (ns). Fusion Compiler only (clock_opt); Innovus ccopt_design balances skew itself and ignores this."
 
 reports:
   global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }

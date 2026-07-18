@@ -32,7 +32,13 @@ libraries:
     # innovus.yaml concatenates both into init_lef_file.
     tech_lef: "${PDK}/lef/PRTF_Innovus_22nm_9M_6X2ZRDL_9T.11_1a.tlef"
     lef_files: ["${PDK}/lef/tcbn22ullbwp30p140.lef"]
-    qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
+    # qrc_tech intentionally OMITTED: the shipped ${PDK}/qrc/qrcTechFile_* decks
+    # describe 9 metal layers but this tech LEF defines 10 (9M + RDL/AP), so
+    # Innovus rejects them with IMPEXT-1226. Without qrc_tech the flow falls back
+    # to LEF-based RC (rc_corner_noqrc in innovus.yaml). To restore QRC accuracy,
+    # regenerate the deck from an ICT matching the 9M_6X2ZRDL stack (or find one
+    # in the larger 22ULL.zip) and re-add:
+    #   qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
     # Other corners available in ${PDK}/lib for later MMMC / signoff use:
     #   fast : tcbn22ullbwp30p140ffg0p88v125c.lib  (ffg, 0.88V, 125C / m40C / 0C)
     #   slow : tcbn22ullbwp30p140ssg0p72v125c.lib  (ssg, 0.72V, 125C / m40C / 0C)

@@ -39,7 +39,7 @@ params:
     values: [low, medium, high]
     default: medium
     level: guided
-    doc: "Placement congestion-removal effort"
+    doc: "Placement congestion-removal effort. Fusion Compiler only; the Innovus mapping pins -congEffort high (edit tools/innovus.yaml to wire this slot in)."
   trial_clock_tree:
     type: bool
     default: false

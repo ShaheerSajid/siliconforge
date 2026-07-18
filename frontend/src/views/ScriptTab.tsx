@@ -48,14 +48,19 @@ export default function ScriptTab({
   const [compareTool, setCompareTool] = useState<string>("");
   const [compareScript, setCompareScript] = useState<string | null>(null);
 
+  // Debounced: `overrides` is a fresh object on every keystroke in the params
+  // tab — without the delay each character fires a POST /api/preview.
   useEffect(() => {
-    api
-      .preview({ stage, tool, recipe, overrides })
-      .then((r) => {
-        setScript(r.script);
-        setError(null);
-      })
-      .catch((e) => setError(String(e.message ?? e)));
+    const t = window.setTimeout(() => {
+      api
+        .preview({ stage, tool, recipe, overrides })
+        .then((r) => {
+          setScript(r.script);
+          setError(null);
+        })
+        .catch((e) => setError(String(e.message ?? e)));
+    }, 300);
+    return () => window.clearTimeout(t);
   }, [stage, tool, recipe, overrides]);
 
   useEffect(() => {
@@ -63,11 +68,15 @@ export default function ScriptTab({
       setCompareScript(null);
       return;
     }
-    api
-      .preview({ stage, tool: compareTool, recipe, overrides })
-      .then((r) => setCompareScript(r.script))
-      .catch((e) => setCompareScript(`# preview failed: ${e.message ?? e}`));
-  }, [compareTool, stage, recipe, overrides]);
+    const t = window.setTimeout(() => {
+      api
+        .preview({ stage, tool: compareTool, recipe, overrides })
+        .then((r) => setCompareScript(r.script))
+        .catch((e) => setCompareScript(`# preview failed: ${e.message ?? e}`));
+    }, 300);
+    return () => window.clearTimeout(t);
+    // `tool` too: when the primary tool changes the diff baseline changes.
+  }, [compareTool, stage, tool, recipe, overrides]);
 
   const download = () => {
     const blob = new Blob([script], { type: "text/plain" });

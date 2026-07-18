@@ -1,6 +1,7 @@
 // Thin typed client over the SiliconForge API.
 
 import type {
+  DesignDoc,
   ExecuteResponse,
   FlowDef,
   IngestResult,
@@ -11,6 +12,8 @@ import type {
   RunSummary,
   SlotValue,
   Summary,
+  TechDef,
+  TechResponse,
   ToolDef,
   ToolSummary,
 } from "./types";
@@ -35,6 +38,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   summary: () => request<Summary>("/api/summary"),
+  design: () => request<DesignDoc>("/api/design"),
+  saveDesign: (doc: DesignDoc) =>
+    request<{ saved: string }>("/api/design", { method: "PUT", body: JSON.stringify(doc) }),
+  tech: () => request<TechResponse>("/api/tech"),
+  saveTech: (def: TechDef) =>
+    request<{ saved: string }>("/api/tech", { method: "PUT", body: JSON.stringify(def) }),
   flows: () => request<FlowDef[]>("/api/flows"),
   flow: (stage: string) => request<FlowDef>(`/api/flows/${stage}`),
   tools: () => request<ToolSummary[]>("/api/tools"),

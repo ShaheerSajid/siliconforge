@@ -61,11 +61,15 @@ export default function RunTab({
         const ex = await api.runExec(stage, id);
         setExec(ex.exec);
         if (ex.result) setResult(ex.result);
-        const l = await api.runLog(stage, id, 400);
-        setLog(l.log);
-        if (ex.exec.status === "succeeded" || ex.exec.status === "failed") {
-          if (timer.current) window.clearInterval(timer.current);
+        if (ex.ingest_error) setError(`run succeeded but ingest failed: ${ex.ingest_error}`);
+        // Only pull the log when it can have content: while the tool runs, and
+        // once on completion. A queued LSF job has nothing to read yet.
+        const done = ex.exec.status === "succeeded" || ex.exec.status === "failed";
+        if (ex.exec.status === "running" || done) {
+          const l = await api.runLog(stage, id, 400);
+          setLog(l.log);
         }
+        if (done && timer.current) window.clearInterval(timer.current);
       } catch (e: unknown) {
         setError(String((e as Error).message ?? e));
         if (timer.current) window.clearInterval(timer.current);

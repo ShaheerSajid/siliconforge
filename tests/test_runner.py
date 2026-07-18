@@ -116,7 +116,8 @@ def test_docker_runner_wraps_in_docker_exec(tmp_path: Path) -> None:
     argv = DockerRunner()._build_argv(tmp_path, ["genus", "-batch", "-files", "run.tcl"], env)
     assert argv == [
         "docker", "exec", "-w", str(tmp_path.resolve()), "tools-local", "csh", "-c",
-        "source /root/.cshrc; genus -batch -files run.tcl",
+        # '&&': a failed setup must fail the run, not run the tool half-configured.
+        "source /root/.cshrc && genus -batch -files run.tcl",
     ]
 
 

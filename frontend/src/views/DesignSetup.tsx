@@ -1,38 +1,15 @@
 // Design setup: a form view over design.yaml. Guided users read; Standard+
 // edit. The file remains the source of truth — "open in editor" is legitimate.
+//
+// PDK settings may come from a referenced tech bundle (design.tech ->
+// tech/<pdk>/tech.yaml). Those are shown RESOLVED and read-only here; editing
+// them in the project requires an explicit "override" action, because an inline
+// libraries: list replaces the tech's corners wholesale.
 
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useExpertise } from "../expertise";
-
-type DesignDoc = {
-  design: {
-    name: string;
-    top: string;
-    rtl_language: string;
-    rtl_files: string[];
-    include_dirs: string[];
-    defines: Record<string, string>;
-    sdc_files: string[];
-    upf_files: string[];
-  };
-  vars: Record<string, string>;
-  libraries: {
-    name: string;
-    search_paths: string[];
-    timing_libs: string[];
-    lef_files: string[];
-    tech_lef: string | null;
-    qrc_tech: string | null;
-    ndm_ref_libs: string[];
-    tech_file: string | null;
-    tluplus_max: string | null;
-    tluplus_min: string | null;
-    tluplus_map: string | null;
-  }[];
-  flow: Record<string, { tool: string; recipe: string | null; overrides: Record<string, unknown> }>;
-  runs_dir: string;
-};
+import type { DesignDoc, TechResponse } from "../types";
 
 function LinesEditor({
   label,
@@ -66,27 +43,22 @@ function LinesEditor({
 export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
   const { atLeast, level } = useExpertise();
   const [doc, setDoc] = useState<DesignDoc | null>(null);
+  const [tech, setTech] = useState<TechResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const editable = atLeast("standard");
 
   useEffect(() => {
-    fetch("/api/design")
-      .then((r) => r.json())
-      .then(setDoc)
-      .catch((e) => setError(String(e)));
+    // api.design/api.tech check res.ok — a 500 lands in the error banner, not
+    // in `doc` (where it would crash the render).
+    api.design().then(setDoc).catch((e: Error) => setError(String(e.message ?? e)));
+    api.tech().then(setTech).catch(() => setTech(null));
   }, []);
 
   const save = async () => {
     if (!doc) return;
     try {
-      await fetch("/api/design", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(doc),
-      }).then(async (r) => {
-        if (!r.ok) throw new Error((await r.json()).detail ?? r.statusText);
-      });
+      await api.saveDesign(doc);
       setSaved(true);
       setError(null);
       onSaved();
@@ -94,6 +66,18 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
       setError(String((e as Error).message ?? e));
       setSaved(false);
     }
+  };
+
+  // PDK values come from the tech bundle unless the project inlines its own.
+  const techActive = !!doc?.tech && !!tech?.tech;
+  const libsFromTech = techActive && (doc?.libraries?.length ?? 0) === 0;
+  const showLibs = libsFromTech ? tech?.resolved_libraries ?? [] : doc?.libraries ?? [];
+
+  // Materialize an editable inline copy of the tech's PDK config — an explicit
+  // step, so a stray keystroke can't silently detach the project from its PDK.
+  const overrideTech = () => {
+    if (!doc || !tech) return;
+    setDoc({ ...doc, libraries: tech.resolved_libraries });
   };
 
   if (!doc) return <div className="dim">{error ?? "Loading design…"}</div>;
@@ -176,29 +160,53 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
         />
       </div>
 
-      <div className="card">
-        <h3>Variables</h3>
-        {Object.entries(doc.vars).map(([k, v]) => (
-          <div className="param-row" key={k}>
-            <span className="param-name">${"{"}{k}{"}"}</span>
-            <input
-              value={v}
-              readOnly={!editable}
-              onChange={(e) => setDoc({ ...doc, vars: { ...doc.vars, [k]: e.target.value } })}
-            />
-            <span className="param-doc">Referenced as ${"{"}{k}{"}"} in any path</span>
+      {techActive && (
+        <div className="card">
+          <h3>PDK / tech bundle</h3>
+          <div className="param-row">
+            <span className="param-name">tech</span>
+            <input value={doc.tech ?? ""} readOnly />
+            <span className="param-doc">
+              {tech?.tech?.tech.process ?? tech?.tech?.tech.name} — PDK paths and corners come
+              from this file; edit it directly (or via /api/tech) to change the PDK for every
+              project that references it.
+            </span>
           </div>
-        ))}
+        </div>
+      )}
+
+      <div className="card">
+        <h3>Variables{techActive ? " (resolved)" : ""}</h3>
+        {Object.entries(techActive ? tech!.resolved_vars : doc.vars).map(([k, v]) => {
+          const overridden = k in doc.vars; // project-level override wins per key
+          const fromTech = techActive && !overridden;
+          return (
+            <div className="param-row" key={k}>
+              <span className="param-name">${"{"}{k}{"}"}</span>
+              <input
+                value={overridden ? doc.vars[k] : v}
+                readOnly={!editable || fromTech}
+                onChange={(e) => setDoc({ ...doc, vars: { ...doc.vars, [k]: e.target.value } })}
+              />
+              <span className="param-doc">
+                {fromTech ? `from tech bundle — add a project var '${k}' to override` : `Referenced as $\{${k}\} in any path`}
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       <div className="card">
-        <h3>Libraries (corner: {doc.libraries[0]?.name ?? "—"})</h3>
-        {doc.libraries[0] && (
+        <h3>
+          Libraries (corner: {showLibs[0]?.name ?? "—"})
+          {libsFromTech && <span className="dim" style={{ fontWeight: 400 }}> — from tech bundle, read-only</span>}
+        </h3>
+        {showLibs[0] && (
           <>
             <LinesEditor
               label="Timing libraries (.lib)"
-              values={doc.libraries[0].timing_libs}
-              readOnly={!editable}
+              values={showLibs[0].timing_libs}
+              readOnly={!editable || libsFromTech}
               onChange={(v) => {
                 const libraries = [...doc.libraries];
                 libraries[0] = { ...libraries[0], timing_libs: v };
@@ -207,8 +215,8 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
             />
             <LinesEditor
               label="Library search paths"
-              values={doc.libraries[0].search_paths}
-              readOnly={!editable}
+              values={showLibs[0].search_paths}
+              readOnly={!editable || libsFromTech}
               onChange={(v) => {
                 const libraries = [...doc.libraries];
                 libraries[0] = { ...libraries[0], search_paths: v };
@@ -217,8 +225,8 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
             />
             <LinesEditor
               label="NDM reference libraries (Fusion Compiler)"
-              values={doc.libraries[0].ndm_ref_libs ?? []}
-              readOnly={!editable}
+              values={showLibs[0].ndm_ref_libs ?? []}
+              readOnly={!editable || libsFromTech}
               hint="physical .ndm cell libraries — create_lib -ref_libs"
               onChange={(v) => {
                 const libraries = [...doc.libraries];
@@ -229,8 +237,8 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
             <div className="param-row">
               <span className="param-name">tech_file</span>
               <input
-                value={doc.libraries[0].tech_file ?? ""}
-                readOnly={!editable}
+                value={showLibs[0].tech_file ?? ""}
+                readOnly={!editable || libsFromTech}
                 onChange={(e) => {
                   const libraries = [...doc.libraries];
                   libraries[0] = { ...libraries[0], tech_file: e.target.value || null };
@@ -240,6 +248,15 @@ export default function DesignSetup({ onSaved }: { onSaved: () => void }) {
               <span className="param-doc">Technology file — create_lib -technology</span>
             </div>
           </>
+        )}
+        {libsFromTech && editable && (
+          <div className="row" style={{ marginTop: 8 }}>
+            <button onClick={overrideTech}>Override in project</button>
+            <span className="dim">
+              Copies the tech bundle's corners into design.yaml as an editable inline
+              override — this project then stops following the tech file's libraries.
+            </span>
+          </div>
         )}
         <div className="dim">
           TLU+ parasitics (max/min/map) and multi-corner (MMMC) round-trip via the file even

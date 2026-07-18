@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from .errors import BindError
+from .util import SLOT_RE as _SLOT_RE
 from .loader import Project
 from .models import FlowDef, ParamSpec, SlotValue, StageChoice
 
 _VAR_RE = re.compile(r"\$\{([A-Za-z_]\w*)\}")
-_SLOT_RE = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
 # Design inputs that name files/dirs on disk. When a run executes, its cwd is the
 # run directory, so these must be resolved to absolute paths (relative to the
@@ -47,7 +47,11 @@ def _absolutize(value: SlotValue, root: Path) -> SlotValue:
 
 
 def expand_vars(value: SlotValue, variables: dict[str, str]) -> SlotValue:
-    """Expand ``${VAR}`` in strings (and each element of string lists)."""
+    """Expand ``${VAR}`` in strings (and each element of string lists).
+
+    Iterates to a fixed point so a var may reference another var; a reference
+    cycle is reported instead of looping forever.
+    """
 
     def one(s: str) -> str:
         def repl(m: re.Match) -> str:
@@ -58,7 +62,12 @@ def expand_vars(value: SlotValue, variables: dict[str, str]) -> SlotValue:
                 )
             return variables[name]
 
-        return _VAR_RE.sub(repl, s)
+        for _ in range(10):
+            expanded = _VAR_RE.sub(repl, s)
+            if expanded == s:
+                return s
+            s = expanded
+        raise BindError(f"variable expansion did not settle (cycle?) in {s!r}")
 
     if isinstance(value, str):
         return one(value)
@@ -67,21 +76,34 @@ def expand_vars(value: SlotValue, variables: dict[str, str]) -> SlotValue:
     return value
 
 
+class UnknownInputPath(BindError):
+    """A ``from:`` path that can never resolve (schema typo), as opposed to a
+    value that is merely absent in this project (missing var, empty list)."""
+
+
 def _dotted_lookup(root: Any, path: str) -> Any:
-    """Resolve 'design.top' or 'design.libraries[0].timing_libs' style paths."""
+    """Resolve 'design.top' or 'design.libraries[0].timing_libs' style paths.
+
+    Raises :class:`UnknownInputPath` for structural typos (a field the schema
+    does not have) and plain :class:`BindError` for data that is legitimately
+    absent here (missing dict key, index past the end of a list).
+    """
     current = root
     for part in path.split("."):
         m = re.fullmatch(r"(\w+)(?:\[(\d+)\])?", part)
         if not m:
-            raise BindError(f"cannot parse input path segment '{part}' in '{path}'")
+            raise UnknownInputPath(f"cannot parse input path segment '{part}' in '{path}'")
         attr, index = m.group(1), m.group(2)
         if isinstance(current, dict):
             if attr not in current:
-                raise BindError(f"input path '{path}': no field '{attr}'")
+                raise BindError(f"input path '{path}': no key '{attr}'")
             current = current[attr]
         else:
             if not hasattr(current, attr):
-                raise BindError(f"input path '{path}': no field '{attr}'")
+                raise UnknownInputPath(
+                    f"input path '{path}': the schema has no field '{attr}' — "
+                    f"fix the 'from:' in the flow definition"
+                )
             current = getattr(current, attr)
         if index is not None:
             i = int(index)
@@ -154,8 +176,10 @@ def bind_slots(
         else:
             try:
                 value = _dotted_lookup(design, ispec.from_)
+            except UnknownInputPath:
+                raise  # schema typo in the flow's 'from:' — never mask it
             except BindError:
-                value = None
+                value = None  # legitimately absent in this project
             value = expand_vars(value, variables)
             if resolve_paths and value and _PATH_INPUT_RE.match(ispec.from_):
                 value = _absolutize(value, project.root)

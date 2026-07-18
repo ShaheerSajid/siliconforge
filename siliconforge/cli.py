@@ -27,15 +27,12 @@ from .core import (
     generate_run,
     ingest_run,
     list_runs,
+    preview_stage,
     read_log,
     refresh_exec,
-    resolve_choice,
     run_pipeline,
     run_stage,
-    stage_hooks,
 )
-from .core.binding import bind_slots
-from .core.render import render_script
 from .core.runs import load_ingest_result, load_manifest
 
 
@@ -55,14 +52,7 @@ def _parse_sets(pairs: list[str]) -> dict[str, str]:
 
 def _preview_text(project: Project, stage: str, tool_id: str | None,
                   recipe: str | None, overrides: dict) -> str:
-    flow = project.flow(stage)
-    choice = resolve_choice(project, stage, tool_id, recipe)
-    tool = project.tool(choice.tool)
-    slots = bind_slots(project, flow, choice, overrides)
-    return render_script(
-        tool, flow, slots, design_name=project.design.design.name,
-        hooks=stage_hooks(project, stage, tool.tool),
-    )
+    return preview_stage(project, stage, tool_id, recipe, overrides)["script"]
 
 
 # ---------------------------- commands ------------------------------------- #
@@ -254,7 +244,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="sf", description="SiliconForge — one RTL-to-GDS flow, many tools."
+        prog="sf", description="SiliconForge — one RTL-to-GDS flow, many tools.",
+        epilog="exit codes: 0 ok · 1 run/gate failure (run, ingest, pipeline, status) "
+               "· 2 configuration or I/O error",
     )
     parser.add_argument("--project", default=".", help="project directory (default: cwd)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -267,10 +259,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--stage", default=None)
     p.set_defaults(func=cmd_recipes)
 
-    for name, fn, needs_tool in (("preview", cmd_preview, True), ("generate", cmd_generate, True)):
+    for name, fn in (("preview", cmd_preview), ("generate", cmd_generate)):
         p = sub.add_parser(name, help=f"{name} a stage script")
         p.add_argument("--stage", required=True)
-        p.add_argument("--tool", default=None if needs_tool else None)
+        p.add_argument("--tool", default=None)
         p.add_argument("--recipe", default=None)
         p.add_argument("--set", action="append", default=[], metavar="PARAM=VALUE")
         p.set_defaults(func=fn)
@@ -328,6 +320,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except SFError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        # Filesystem problems (permissions, missing dirs, run-id collisions that
+        # exhausted retries) get the same friendly contract as SFError.
         print(f"error: {e}", file=sys.stderr)
         return 2
 

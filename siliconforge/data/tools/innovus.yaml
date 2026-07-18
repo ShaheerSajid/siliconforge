@@ -41,12 +41,21 @@ stages:
           cmd: create_rc_corner
           args: [-name, rc_typ, -qx_tech_file, "{qrc_tech}"]
           when: "{qrc_tech}"
+        - id: rc_corner_noqrc
+          cmd: create_rc_corner
+          args: [-name, rc_typ]
+          when: "!{qrc_tech}"
+          note: "No QRC tech file (e.g. 22nm: qrcTechFile has 9 metals vs 10 in the LEF, IMPEXT-1226) — LEF-based RC"
         - { cmd: create_delay_corner, args: [-name, dc_tc, -library_set, ls_tc, -rc_corner, rc_typ] }
         - id: constraint_mode
           cmd: create_constraint_mode
           args: [-name, func, -sdc_files, "{sdc_files}"]
           when: "{sdc_files}"
-        - { cmd: create_analysis_view, args: [-name, view_tc, -constraint_mode, func, -delay_corner, dc_tc] }
+        - id: analysis_view
+          cmd: create_analysis_view
+          args: [-name, view_tc, -constraint_mode, func, -delay_corner, dc_tc]
+          when: "{sdc_files}"
+          note: "References constraint mode 'func' — guarded like constraint_mode so no-SDC designs don't emit a dangling ref"
         # init_design globals: LEF list (tech + cells), netlist, top, PG nets.
         - { cmd: set, args: [init_lef_file, "[concat", "{tech_lef}", "{lef_files}", "]"] }
         - { cmd: set, args: [init_verilog, "{netlist_in}"] }
@@ -55,7 +64,14 @@ stages:
         - { cmd: set, args: [init_pwr_net, VDD] }
         - { cmd: set, args: [init_gnd_net, VSS] }
         # {{view_tc}} -> literal Tcl list {view_tc} (the active analysis view).
-        - { cmd: init_design, args: [-setup, "{{view_tc}}", -hold, "{{view_tc}}"] }
+        - id: init_design
+          cmd: init_design
+          args: [-setup, "{{view_tc}}", -hold, "{{view_tc}}"]
+          when: "{sdc_files}"
+        - id: init_design_noviews
+          cmd: init_design
+          when: "!{sdc_files}"
+          note: "No SDC -> no analysis view exists; init without view binding"
         # DFT: load the scan chain definition from synthesis (scan-aware P&R).
         - { cmd: defIn, args: ["{scandef_in}"], when: "{scandef_in}" }
         - { cmd: setDesignMode, args: [-process, "{process_node}", -flowEffort, standard] }
@@ -159,9 +175,10 @@ metrics:
     unit: ns
   clock_skew_ns:
     from: rpt.clock_qor
-    # report_clock_timing -type summary: the "Maximum skew" rows carry two floats
-    # (skew, latency)+edge; latency sections carry only one. First = max skew.
-    pattern: '^\s+([\d.]+)\s+-?[\d.]+\s+[rf]\b'
+    # report_clock_timing -type summary: anchored on the "Maximum skew:" label,
+    # then the first row carrying two floats (skew, latency) + edge letter.
+    # (Un-anchored, any two-float row earlier in the report would win.)
+    pattern: 'Maximum skew:[\s\S]*?^\s+([\d.]+)\s+-?[\d.]+\s+[rf]\b'
     unit: ns
   drc_violations:
     from: rpt.drc
@@ -170,7 +187,9 @@ metrics:
     pattern: 'Verification Complete\s*:\s*(\d+)\s+Viol'
   congestion_overflow:
     from: rpt.congestion
-    pattern: '[Oo]verflow\D*(\d+)'
+    # reportCongestion: "Overflow: <total> = <H> (..% H) + <V> (..% V)" — anchor
+    # to the line start so a stray "overflow" word elsewhere can't match.
+    pattern: '^Overflow:\s*(\d+)'
   mv_violations:
     from: rpt.mv_check
     pattern: '(\d+)\s+violation'

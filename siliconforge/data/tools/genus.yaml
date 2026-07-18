@@ -104,8 +104,9 @@ metrics:
     scale: 0.001 # Genus prints ps
   cell_area_um2:
     from: rpt.area
-    # report_area data row: "<top>  <cellcount>  <cell_area>  <net_area>  <total_area>"
-    pattern: '^\s*\S+\s+\d+\s+([\d.]+)\s+[\d.]+\s+[\d.]+'
+    # report_area: the TOP module row starts at column 1 (hierarchical children
+    # are indented), so ^\S pins the match to the design total, not a child row.
+    pattern: '^\S+\s+\d+\s+([\d.]+)\s+[\d.]+\s+[\d.]+'
     unit: um2
   total_power_mw:
     from: rpt.power

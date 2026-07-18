@@ -107,6 +107,9 @@ class Project:
             if tools_dir.is_dir():
                 for p in sorted(tools_dir.glob("*.yaml")):
                     tool: ToolDef = _load_model(p, ToolDef)
+                    if tool.extends is not None:
+                        # Reserved field: fail loudly rather than silently no-op.
+                        raise LoadError(str(p), "'extends:' is not supported yet — remove it")
                     self._tools[tool.tool] = (tool, p)
             recipes_dir = base / "recipes"
             if recipes_dir.is_dir():
@@ -118,6 +121,11 @@ class Project:
     @property
     def design(self) -> ProjectDef:
         return self.project
+
+    @property
+    def tech_def(self) -> TechDef | None:
+        """The loaded tech bundle (None when the project has no ``tech:``)."""
+        return self._tech
 
     @property
     def resolved_design(self) -> ProjectDef:
@@ -187,6 +195,22 @@ class Project:
         path = self.root / "design.yaml"
         _dump_model(project, path)
         self.project = project
+        # The tech reference may have changed — reload so resolved_design never
+        # serves a stale merge.
+        self._tech = self._load_tech()
+        return path
+
+    def save_tech(self, tech: TechDef) -> Path:
+        """Write the referenced tech.yaml back (GUI edit path).
+
+        Requires the project to have a ``tech:`` reference — a tech bundle has no
+        canonical location of its own inside the project.
+        """
+        path = self._tech_path()
+        if path is None:
+            raise LoadError(str(self.root), "project has no 'tech:' reference to save to")
+        _dump_model(tech, path)
+        self._tech = tech
         return path
 
     # -- cross-file validation (friendly by design) ------------------------- #
@@ -246,6 +270,15 @@ class Project:
                             Issue("warning", f"tools/{tool.tool}.yaml",
                                   f"flow '{stage}' gate '{gate.id}' needs metric "
                                   f"'{gate.metric}' but this tool defines no pattern for it")
+                        )
+                # Decisions have the same producibility requirement as gates.
+                for decision in flow.knowledge.decisions:
+                    if decision.metric not in tool.metrics:
+                        issues.append(
+                            Issue("warning", f"tools/{tool.tool}.yaml",
+                                  f"flow '{stage}' decision '{decision.when}' needs metric "
+                                  f"'{decision.metric}' but this tool defines no pattern for it "
+                                  f"— it will never trigger")
                         )
 
         # Metric extraction sources must be report slots of some flow.
@@ -315,13 +348,13 @@ class Project:
 
 
 def _slot_tokens(strings: list[str]) -> set[str]:
-    import re
+    from .util import SLOT_RE
 
     tokens: set[str] = set()
     for s in strings:
         # '{{...}}' is an escaped literal brace, not a slot reference.
         stripped = s.replace("{{", "").replace("}}", "")
-        tokens |= set(re.findall(r"\{([A-Za-z_][\w.]*)\}", stripped))
+        tokens |= set(SLOT_RE.findall(stripped))
     return tokens
 
 

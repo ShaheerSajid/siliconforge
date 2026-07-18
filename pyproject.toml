@@ -34,3 +34,12 @@ siliconforge = ["data/**/*.yaml"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+# Integration markers: the default suite runs anywhere (stub tools, captured
+# reports). Anything needing a real container/scheduler/PDK must be marked so
+# CI can deselect it: pytest -m "not docker and not lsf and not pdk".
+markers = [
+    "docker: needs the local tools container (real EDA tools)",
+    "lsf: needs an LSF scheduler (bsub/bjobs)",
+    "pdk: needs PDK files on the host filesystem",
+    "slow: long-running (real tool executions)",
+]

@@ -1,0 +1,6 @@
+recipe: fast_iteration
+stage: route
+note: "Quick routing turn for congestion/feasibility looks — fewer metal layers reserved, same signoff checks. Use 'signoff' for the final pass."
+params:
+  # Keep one top layer in reserve for the PG grid / late ECOs while iterating.
+  route_top_layer: 8
