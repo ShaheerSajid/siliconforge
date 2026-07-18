@@ -18,8 +18,16 @@ design:
   sdc_files:
     - constraints/counter.sdc
 
-# PDK bundle: vars (PDK) + library corner (tt 0.8V/25C) come from here.
+# PDK bundle: vars (PDK) + the library corner CATALOG come from here.
 tech: ../../tech/tsmc22ull/tech.yaml
+
+# MMMC activation: which catalog corners drive which timing check. Innovus
+# builds one library_set/rc_corner/delay_corner/analysis_view per corner and
+# binds setup views to slow/hot, hold views to fast/cold. Remove this block to
+# fall back to single-corner (tt) analysis.
+corners:
+  setup: [ss_0p72v_125c]
+  hold: [ff_0p88v_m40c]
 
 # Execution environment: run tools inside the container via `docker exec`,
 # sourcing the csh tool setup first (backend: docker). See counter65 for the

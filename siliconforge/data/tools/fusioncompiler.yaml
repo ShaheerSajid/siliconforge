@@ -239,6 +239,9 @@ metrics:
     from: rpt.clock_qor
     pattern: 'Global Skew\s*:\s*([\d.]+)'
     unit: ns
+  pg_via_violations:
+    from: rpt.pg
+    pattern: '(\d+)\s+[Vv]iol'
   mv_violations:
     from: rpt.mv_check
     pattern: 'Information:\s+Total\s+(\d+)\s+MV-\d+\s+violations' # check_mv_design (MV-080)

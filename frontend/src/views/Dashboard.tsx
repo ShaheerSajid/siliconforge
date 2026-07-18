@@ -31,6 +31,8 @@ function statusText(s: StageStatus): string {
   if (!s.configured) return "not configured";
   if (!s.latest_run) return "no runs yet";
   if (!s.latest_run.ingested) return "awaiting reports";
+  // "incomplete" = a gate metric wasn't readable — nothing failed. Neutral label.
+  if (s.latest_run.status === "incomplete") return "no data";
   return s.latest_run.status ?? "unknown";
 }
 
@@ -163,13 +165,16 @@ export default function Dashboard({
             <span className="grow" />
             <button onClick={() => openStage(latest.stage)}>Open {latest.stage}</button>
           </div>
-          {Object.entries(latest.metrics).length > 0 && (
+          {Object.values(latest.metrics).some((v) => v !== null) && (
             <div className="row" style={{ marginTop: 8 }}>
-              {Object.entries(latest.metrics).map(([k, v]) => (
-                <span key={k} className="arg-chip">
-                  {k} = {v ?? "n/a"}
-                </span>
-              ))}
+              {/* Only metrics that actually parsed — no rows of "= n/a" chips. */}
+              {Object.entries(latest.metrics)
+                .filter(([, v]) => v !== null)
+                .map(([k, v]) => (
+                  <span key={k} className="arg-chip">
+                    {k} = {v}
+                  </span>
+                ))}
             </div>
           )}
           {latest.suggestions.map((s, i) => (

@@ -134,8 +134,15 @@ export default function RunTab({
         <div className="card">
           <h3>
             Gates <span className={`status-dot status-${result.status}`} />
-            <span className="dim" style={{ marginLeft: 8 }}>{result.status}</span>
+            <span className="dim" style={{ marginLeft: 8 }}>
+              {result.status === "incomplete" ? "incomplete — a gate metric could not be read" : result.status}
+            </span>
           </h3>
+          {result.status === "incomplete" && result.missing_reports.length > 0 && (
+            <div className="dim" style={{ marginBottom: 6 }}>
+              Reports declared but not produced: {result.missing_reports.join(", ")}
+            </div>
+          )}
           {result.gates.map((g) => (
             <div className="gate-row" key={g.id}>
               <span className="gate-light" style={{ background: gateColor(g.passed, g.on_fail) }} />

@@ -34,3 +34,13 @@ def test_innovus_metrics_parse_real_65nm_reports() -> None:
     assert metrics["congestion_overflow"] == pytest.approx(0.0)
     assert metrics["clock_skew_ns"] == pytest.approx(0.002)
     assert metrics["drc_violations"] == pytest.approx(0.0)  # NOT 46 (a coordinate)
+
+
+def test_clock_skew_parses_type_skew_shape() -> None:
+    # report_clock_timing -type skew: a bare Skew/Latency table with no
+    # "Maximum skew:" label (real output captured from a 65nm CTS run).
+    innovus = Project(C65).tool("innovus")
+    metrics, _ = extract_metrics(
+        innovus.metrics, {"rpt.clock_qor": FIX / "cts_clock_qor_typeskew.rpt"}
+    )
+    assert metrics["clock_skew_ns"] == pytest.approx(0.002)

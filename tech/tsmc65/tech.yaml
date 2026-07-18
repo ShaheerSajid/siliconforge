@@ -20,8 +20,11 @@ vars:
   # GDS-out layer map (Innovus streamOut). Container path.
   gds_map: /mnt/eda/pdk/65nm/stdcell/map/PRTF_EDI_N65_gdsout_6X1Z1U.24a.map
 
+# Corner catalog. First entry = the single-corner default (tc). MMMC activation:
+#   corners: { setup: [wc], hold: [lt] }
 libraries:
   - name: tc # typical corner (tcbn65gplustc = 1.0V/25C typical)
+    pvt: { process: tt, voltage: 1.0, temp: 25 }
     search_paths: ["${PDK}/lib"]
     # Full path: Genus accepts it, and Innovus create_library_set -timing needs it.
     timing_libs: ["${PDK}/lib/tcbn65gplustc.lib"]
@@ -32,3 +35,13 @@ libraries:
     tech_lef: "${PDK}/lef/tcbn65gplus_9lmT2.lef"
     lef_files: []
     qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
+  - name: wc # worst case (slow / hot) — setup-closure corner
+    pvt: { process: ss, voltage: 0.9, temp: 125 }
+    search_paths: ["${PDK}/lib"]
+    timing_libs: ["${PDK}/lib/tcbn65gpluswc.lib"]
+    qrc_tech: "${PDK}/qrc/qrcTechFile_cworst"
+  - name: lt # low temperature (fast / cold) — hold-closure corner
+    pvt: { process: ff, voltage: 1.1, temp: -40 }
+    search_paths: ["${PDK}/lib"]
+    timing_libs: ["${PDK}/lib/tcbn65gpluslt.lib"]
+    qrc_tech: "${PDK}/qrc/qrcTechFile_cbest"

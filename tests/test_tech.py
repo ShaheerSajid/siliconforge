@@ -69,11 +69,22 @@ def test_inline_vars_override_tech_per_key(tmp_path: Path) -> None:
     assert p.resolved_design.vars["gds_map"] == "/pdk/fake/map/layers.map"  # tech kept
 
 
-def test_inline_libraries_win_wholesale(tmp_path: Path) -> None:
-    design = {**DESIGN, "libraries": [{"name": "wc", "timing_libs": ["/x/wc.lib"]}]}
+def test_inline_libraries_merge_by_name(tmp_path: Path) -> None:
+    # Same-name corner REPLACES the tech's (in place); new names APPEND after
+    # the tech catalog — so one corner can be tweaked/added without repeating
+    # the whole catalog, and libraries[0] stays the tech's primary corner.
+    design = {
+        **DESIGN,
+        "libraries": [
+            {"name": "tt", "timing_libs": ["/custom/tt.lib"]},  # override tech's tt
+            {"name": "wc", "timing_libs": ["/x/wc.lib"]},  # new corner
+        ],
+    }
     p = Project(_write_project(tmp_path, design))
     libs = p.resolved_design.libraries
-    assert len(libs) == 1 and libs[0].name == "wc"
+    assert [lib.name for lib in libs] == ["tt", "wc"]
+    assert libs[0].timing_libs == ["/custom/tt.lib"]  # project's tt won
+    assert libs[1].timing_libs == ["/x/wc.lib"]
 
 
 def test_no_tech_is_identity(tmp_path: Path) -> None:

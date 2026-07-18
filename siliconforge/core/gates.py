@@ -7,6 +7,8 @@ Both consume canonical metrics only — never raw report text.
 
 from __future__ import annotations
 
+from typing import Any
+
 from .models import GateResult, IngestResult, Knowledge
 
 
@@ -14,11 +16,20 @@ def evaluate_knowledge(
     knowledge: Knowledge,
     metrics: dict[str, float | None],
     missing_reports: list[str] | None = None,
+    inputs: dict[str, Any] | None = None,
 ) -> IngestResult:
+    """``inputs`` is the run's bound-input snapshot (manifest.inputs) — used for
+    gate ``applies:`` guards. A gate whose applies-slot was empty at generate
+    time is skipped entirely (absent from results), not reported as no-data.
+    Manifests from before the snapshot existed lack the key -> gate evaluates
+    as before (never silently skip a gate on old data)."""
+    inputs = inputs or {}
     gate_results: list[GateResult] = []
     any_stop = any_warn = any_nodata = False
 
     for gate in knowledge.gates:
+        if gate.applies is not None and gate.applies in inputs and not inputs[gate.applies]:
+            continue  # not applicable to this design (e.g. mv gate, no UPF)
         value = metrics.get(gate.metric)
         if value is None:
             gate_results.append(

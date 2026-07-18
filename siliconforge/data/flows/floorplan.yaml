@@ -35,6 +35,12 @@ inputs:
   tech_lef: { from: "libraries[0].tech_lef" }
   lef_files: { from: "libraries[0].lef_files" }
   qrc_tech: { from: "libraries[0].qrc_tech" }
+  # MMMC activation (computed from design.corners × the library catalog).
+  # Empty when the design declares no corners: -> single-corner commands render.
+  corners: { from: mmmc.corners } # structured: {item.name}/{item.timing_libs}/...
+  setup_views: { from: mmmc.setup_views }
+  hold_views: { from: mmmc.hold_views }
+  mmmc_has_qrc: { from: mmmc.has_qrc }
 
 params:
   block_in:
@@ -88,7 +94,13 @@ knowledge:
       metric: mv_violations
       check: "== 0"
       on_fail: stop
-      message: "check_mv_design reports violations — missing level shifters/isolation or PG issues."
+      applies: upf_files # multivoltage gate — skipped entirely for non-UPF designs
+      message: "MV check reports violations — missing level shifters/isolation or PG issues."
+    - id: pg_ok
+      metric: pg_via_violations
+      check: "== 0"
+      on_fail: warn
+      message: "Power-grid via check found problems — inspect the PG report before placement."
   decisions:
     - when: "mv_violations > 0"
       suggest: "Run fix_mv_design, or add the missing level-shifter/isolation strategies to the UPF and re-commit."

@@ -21,3 +21,6 @@ examples/*/runs/
 .idea/
 .DS_Store
 frontend/*.tsbuildinfo
+
+# Claude Code local settings
+.claude/

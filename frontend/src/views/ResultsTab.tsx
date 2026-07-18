@@ -117,17 +117,28 @@ export default function ResultsTab({
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(detail.metrics).map(([k, v]) => (
-                  <tr key={k}>
-                    <td className="mono">{k}</td>
-                    <td className="num">{v === null ? "—" : v}</td>
+                {/* Null metrics are unparsed/inapplicable noise — show values only. */}
+                {Object.entries(detail.metrics)
+                  .filter(([, v]) => v !== null)
+                  .map(([k, v]) => (
+                    <tr key={k}>
+                      <td className="mono">{k}</td>
+                      <td className="num">{v}</td>
+                    </tr>
+                  ))}
+                {Object.values(detail.metrics).every((v) => v === null) && (
+                  <tr>
+                    <td className="dim" colSpan={2}>
+                      No metrics parsed from this run's reports.
+                    </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
             {detail.missing_reports.length > 0 && (
               <div className="dim" style={{ marginTop: 8 }}>
-                Missing reports: {detail.missing_reports.join(", ")} — did the tool run finish?
+                Reports this stage declared but did not produce:{" "}
+                {detail.missing_reports.join(", ")}
               </div>
             )}
           </div>
@@ -165,13 +176,20 @@ export default function ResultsTab({
             </div>
           )}
 
-          {level === "guided" && detail.status !== "pass" && (
+          {level === "guided" && (detail.status === "warn" || detail.status === "stop") && (
             <div className="teach">
               <b>Reading this:</b> amber gates are warnings you should understand before
               moving on; red gates block the next stage. The suggestions above were written
               by whoever authored this flow — they're the “what would the senior engineer
               do” answers. ({flow.knowledge.decisions.length} decision rule
               {flow.knowledge.decisions.length === 1 ? "" : "s"} are watching these metrics.)
+            </div>
+          )}
+          {level === "guided" && detail.status === "incomplete" && (
+            <div className="teach">
+              <b>Reading this:</b> “incomplete” means a gate's metric could not be read —
+              a report is missing or its number didn't parse. Nothing failed; check the
+              missing-reports line above, or re-run the stage if the tool stopped early.
             </div>
           )}
         </>

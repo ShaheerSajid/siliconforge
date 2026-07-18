@@ -199,7 +199,15 @@ def generate_run(
     )
     (run_dir / SCRIPT_NAME).write_text(script)
 
-    reports = {spec.slot: str(slots[spec.slot]) for spec in flow.reports.values()}
+    # Manifest reports = only the slots THIS script will actually produce: a
+    # slot whose (guarded) command didn't render never appears in the script
+    # text, so a non-UPF design doesn't carry rpt.mv_check around as forever-
+    # "missing". All declared slots are still bound for rendering above.
+    reports = {
+        spec.slot: str(slots[spec.slot])
+        for spec in flow.reports.values()
+        if str(slots[spec.slot]) in script
+    }
     outputs = {spec.slot: str(slots[spec.slot]) for spec in flow.outputs.values()}
     # Pre-create report/output dirs so the tool's '>' redirections succeed.
     for rel in list(reports.values()) + list(outputs.values()):
@@ -207,9 +215,10 @@ def generate_run(
         parent.mkdir(parents=True, exist_ok=True)
 
     params = {name: slots.get(name) for name in flow.params}
+    inputs = {name: slots.get(name) for name in flow.inputs}
     manifest = RunManifest(
         run_id=run_id, stage=stage, tool=tool.tool, created=created,
-        design=project.design.design.name, params=params,
+        design=project.design.design.name, params=params, inputs=inputs,
         reports=reports, outputs=outputs,
         script=SCRIPT_NAME, mapping_snapshot=SNAPSHOT_NAME,
     )
@@ -252,10 +261,18 @@ def ingest_run(project: Project, run_dir: str | Path) -> IngestResult:
     metric_specs = _snapshot_metric_specs(run_dir)
     if metric_specs is None:
         metric_specs = project.tool(manifest.tool).metrics
+    # Stage-scope the tool's metric dict: only metrics whose source report slot
+    # belongs to THIS stage are meaningful here. Without this, every stage
+    # reports other stages' slots as "missing" and fills the GUI with null rows
+    # (e.g. floorplan listing rpt.drc / rpt.clock_qor).
+    metric_specs = {
+        name: spec for name, spec in metric_specs.items()
+        if spec.from_ in manifest.reports
+    }
 
     report_files = {slot: run_dir / rel for slot, rel in manifest.reports.items()}
     metrics, missing = extract_metrics(metric_specs, report_files)
-    result = evaluate_knowledge(flow.knowledge, metrics, missing)
+    result = evaluate_knowledge(flow.knowledge, metrics, missing, inputs=manifest.inputs)
 
     _dump_yaml({"metrics": result.metrics, "missing_reports": result.missing_reports},
                run_dir / METRICS_NAME)

@@ -35,6 +35,18 @@ _STUB_METRICS = {
 
 _STAGES = ["synthesis", "floorplan", "place", "cts", "route"]
 
+# Report slots each stage's flow declares. The stub mapping must REFERENCE them
+# (a report path absent from the generated script is excluded from the manifest,
+# exactly like a guarded real command that didn't render).
+_STAGE_REPORTS = {
+    "synthesis": ["rpt.timing", "rpt.area", "rpt.power", "rpt.qor",
+                  "rpt.global_timing", "rpt.mv_check"],
+    "floorplan": ["rpt.design", "rpt.utilization", "rpt.pg", "rpt.mv_check"],
+    "place": ["rpt.global_timing", "rpt.qor", "rpt.congestion", "rpt.utilization"],
+    "cts": ["rpt.global_timing", "rpt.clock_qor"],
+    "route": ["rpt.global_timing", "rpt.qor", "rpt.congestion", "rpt.drc"],
+}
+
 
 @pytest.fixture()
 def stub_dir(tmp_path: Path) -> Path:
@@ -46,12 +58,22 @@ def stub_dir(tmp_path: Path) -> Path:
         "display_name": "Stub Tool",
         "vendor": "test",
         "launch": {"executable": sys.executable, "args": [str(STUB)]},
-        "stages": {s: {"groups": {}} for s in _STAGES},
+        # One comment-command naming each report path (the stub itself writes
+        # reports from the manifest; the script just has to reference them).
+        "stages": {
+            s: {"groups": {"report": [
+                {"cmd": "#", "args": [f"{{{r}}}" for r in _STAGE_REPORTS[s]]}
+            ]}}
+            for s in _STAGES
+        },
         "metrics": _STUB_METRICS,
     }
     (root / "tools" / "stub.yaml").write_text(yaml.safe_dump(stub_tool))
     design = {
-        "design": {"name": "stub", "top": "stub_top", "rtl_files": ["stub.v"]},
+        # upf_files: the floorplan mv_clean stop gate now applies only to UPF
+        # designs (applies: upf_files) — the halt test needs power intent.
+        "design": {"name": "stub", "top": "stub_top", "rtl_files": ["stub.v"],
+                   "upf_files": ["stub.upf"]},
         "vars": {"DESIGN_LIB": "./work/stub.nlib"},
         "libraries": [{"name": "typical", "timing_libs": ["x.lib"]}],
         "flow": {s: {"tool": "stub"} for s in _STAGES},

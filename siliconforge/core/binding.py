@@ -143,6 +143,57 @@ def _coerce(name: str, spec: ParamSpec, value: SlotValue) -> SlotValue:
         raise BindError(f"param '{name}': invalid value {value!r} — {e}")
 
 
+def _mmmc_namespace(design) -> dict[str, SlotValue]:
+    """Computed ``mmmc.*`` input values from the design's corner activation.
+
+    ``design.corners`` maps check type -> active corner names from the library
+    catalog. Empty -> everything here is empty/None and single-corner commands
+    (guarded ``when: "!{corners}"``) render instead.
+
+    - ``mmmc.corners``: list of dicts {name, timing_libs, qrc_tech, checks} —
+      one per DISTINCT active corner (a corner used for both setup and hold
+      appears once, checks="setup hold").
+    - ``mmmc.setup_views`` / ``mmmc.hold_views``: analysis-view names
+      (``view_<corner>``) for set_analysis_view.
+    - ``mmmc.has_qrc``: truthy when every active corner carries a qrc_tech —
+      lets the tool mapping pick the -qx_tech_file or LEF-based RC variant.
+    """
+    active = design.corners or {}
+    if not active:
+        return {"mmmc.corners": None, "mmmc.setup_views": None,
+                "mmmc.hold_views": None, "mmmc.has_qrc": None}
+    catalog = {lib.name: lib for lib in design.libraries}
+    order: list[str] = []  # distinct corners, first-use order
+    checks: dict[str, list[str]] = {}
+    for check, names in active.items():
+        for n in names:
+            if n not in catalog:
+                known = ", ".join(catalog) or "(none)"
+                raise BindError(
+                    f"corners.{check}: unknown corner '{n}' — the library catalog has: {known}"
+                )
+            if n not in order:
+                order.append(n)
+            checks.setdefault(n, []).append(check)
+    corners: list[dict] = []
+    for n in order:
+        lib = catalog[n]
+        # expand_vars only walks str / list[str] slots — dict elements must be
+        # expanded here or ${PDK} would leak into the script verbatim.
+        corners.append({
+            "name": n,
+            "timing_libs": expand_vars(lib.timing_libs, design.vars),
+            "qrc_tech": expand_vars(lib.qrc_tech, design.vars) or "",
+            "checks": " ".join(checks[n]),
+        })
+    return {
+        "mmmc.corners": corners,
+        "mmmc.setup_views": [f"view_{n}" for n in active.get("setup", [])],
+        "mmmc.hold_views": [f"view_{n}" for n in active.get("hold", [])],
+        "mmmc.has_qrc": all(c["qrc_tech"] for c in corners) or None,
+    }
+
+
 def bind_slots(
     project: Project,
     flow: FlowDef,
@@ -168,11 +219,21 @@ def bind_slots(
     slots: dict[str, SlotValue] = {}
     missing: list[str] = []
 
-    # 1. Inputs — fed from the design, or handed off from the previous stage.
+    mmmc = _mmmc_namespace(design)
+
+    # 1. Inputs — fed from the design, handed off from the previous stage, or
+    #    computed (mmmc.* corner activation).
     for name, ispec in flow.inputs.items():
         if ispec.from_.startswith("prev."):
             # Stage handoff: value is the prior run's output (already absolute).
             value = prev_outputs.get(ispec.from_[len("prev.") :])
+        elif ispec.from_.startswith("mmmc."):
+            if ispec.from_ not in mmmc:
+                raise BindError(
+                    f"input '{name}': unknown computed value '{ispec.from_}' "
+                    f"(have: {', '.join(sorted(mmmc))})"
+                )
+            value = mmmc[ispec.from_]
         else:
             try:
                 value = _dotted_lookup(design, ispec.from_)

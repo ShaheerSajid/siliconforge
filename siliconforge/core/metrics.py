@@ -47,6 +47,10 @@ def extract_metrics(
         if text is None:
             metrics[name] = None
             continue
+        # Wordy clean case ("Found no problems...") -> 0, no number to capture.
+        if spec.clean_pattern and _compiled(spec.clean_pattern).search(text):
+            metrics[name] = 0.0
+            continue
         m = _compiled(spec.pattern).search(text)
         if not m:
             metrics[name] = None

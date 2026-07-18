@@ -35,18 +35,52 @@ stages:
   floorplan:
     groups:
       open:
-        # Single-corner (tc) MMMC, coded inline before init_design.
-        - { cmd: create_library_set, args: [-name, ls_tc, -timing, "{timing_libs}"] }
+        # ------------------------------------------------------------------
+        # MMMC objects, coded inline before init_design. TWO modes:
+        #  - design has `corners:` -> one library_set/rc_corner/delay_corner/
+        #    analysis_view PER ACTIVE CORNER (foreach over the structured
+        #    {corners} slot), then views bound via -setup/-hold lists.
+        #  - no `corners:` -> the original single-corner (libraries[0]) path.
+        # ------------------------------------------------------------------
+        # -- single-corner mode --
+        - cmd: create_library_set
+          args: [-name, ls_tc, -timing, "{timing_libs}"]
+          when: "!{corners}"
         - id: rc_corner
           cmd: create_rc_corner
           args: [-name, rc_typ, -qx_tech_file, "{qrc_tech}"]
-          when: "{qrc_tech}"
+          when: ["!{corners}", "{qrc_tech}"]
         - id: rc_corner_noqrc
           cmd: create_rc_corner
           args: [-name, rc_typ]
-          when: "!{qrc_tech}"
+          when: ["!{corners}", "!{qrc_tech}"]
           note: "No QRC tech file (e.g. 22nm: qrcTechFile has 9 metals vs 10 in the LEF, IMPEXT-1226) — LEF-based RC"
-        - { cmd: create_delay_corner, args: [-name, dc_tc, -library_set, ls_tc, -rc_corner, rc_typ] }
+        - cmd: create_delay_corner
+          args: [-name, dc_tc, -library_set, ls_tc, -rc_corner, rc_typ]
+          when: "!{corners}"
+        # -- MMMC mode (per active corner) --
+        - id: mmmc_library_sets
+          cmd: create_library_set
+          args: [-name, "ls_{item.name}", -timing, "{item.timing_libs}"]
+          foreach: corners
+          when: "{corners}"
+        - id: mmmc_rc_corners_qrc
+          cmd: create_rc_corner
+          args: [-name, "rc_{item.name}", -qx_tech_file, "{item.qrc_tech}"]
+          foreach: corners
+          when: ["{corners}", "{mmmc_has_qrc}"]
+        - id: mmmc_rc_corners
+          cmd: create_rc_corner
+          args: [-name, "rc_{item.name}"]
+          foreach: corners
+          when: ["{corners}", "!{mmmc_has_qrc}"]
+          note: "LEF-based RC per corner (no usable QRC decks for this PDK)"
+        - id: mmmc_delay_corners
+          cmd: create_delay_corner
+          args: [-name, "dc_{item.name}", -library_set, "ls_{item.name}", -rc_corner, "rc_{item.name}"]
+          foreach: corners
+          when: "{corners}"
+        # -- shared: constraints + views --
         - id: constraint_mode
           cmd: create_constraint_mode
           args: [-name, func, -sdc_files, "{sdc_files}"]
@@ -54,8 +88,13 @@ stages:
         - id: analysis_view
           cmd: create_analysis_view
           args: [-name, view_tc, -constraint_mode, func, -delay_corner, dc_tc]
-          when: "{sdc_files}"
+          when: ["!{corners}", "{sdc_files}"]
           note: "References constraint mode 'func' — guarded like constraint_mode so no-SDC designs don't emit a dangling ref"
+        - id: mmmc_analysis_views
+          cmd: create_analysis_view
+          args: [-name, "view_{item.name}", -constraint_mode, func, -delay_corner, "dc_{item.name}"]
+          foreach: corners
+          when: "{corners}"
         # init_design globals: LEF list (tech + cells), netlist, top, PG nets.
         - { cmd: set, args: [init_lef_file, "[concat", "{tech_lef}", "{lef_files}", "]"] }
         - { cmd: set, args: [init_verilog, "{netlist_in}"] }
@@ -67,10 +106,15 @@ stages:
         - id: init_design
           cmd: init_design
           args: [-setup, "{{view_tc}}", -hold, "{{view_tc}}"]
-          when: "{sdc_files}"
+          when: ["!{corners}", "{sdc_files}"]
+        - id: init_design_mmmc
+          cmd: init_design
+          args: [-setup, "{setup_views}", -hold, "{hold_views}"]
+          when: "{corners}"
+          note: "Setup views from slow/hot corners, hold views from fast/cold — per design.corners"
         - id: init_design_noviews
           cmd: init_design
-          when: "!{sdc_files}"
+          when: ["!{corners}", "!{sdc_files}"]
           note: "No SDC -> no analysis view exists; init without view binding"
         # DFT: load the scan chain definition from synthesis (scan-aware P&R).
         - { cmd: defIn, args: ["{scandef_in}"], when: "{scandef_in}" }
@@ -95,7 +139,16 @@ stages:
         - { cmd: globalNetConnect, args: [VSS, -type, tielo] }
         - { cmd: sroute, args: [-nets, "{VDD VSS}"], note: "Follow-pin std-cell rails; add rings/stripes per PDK" }
       report:
-        - { cmd: check_mv_design, args: [-type, all, ">", "{rpt.mv_check}"], when: "{upf_files}" }
+        # Floorplan quality + utilization (checkFPlan -outFile, capital F).
+        - { cmd: checkFPlan, args: [-reportUtil, -outFile, "{rpt.design}"] }
+        # Whole-design summary incl. core density/utilization + areas.
+        - { cmd: summaryReport, args: [-noHtml, -outfile, "{rpt.utilization}"] }
+        # PG grid sanity: missing power vias after sroute.
+        - { cmd: verifyPowerVia, args: [-report, "{rpt.pg}"] }
+        # Multivoltage/power-intent check (UPF designs). NOTE: check_mv_design
+        # is a Fusion Compiler command — the Innovus equivalent is
+        # verifyPowerDomain (file output via -drcFile).
+        - { cmd: verifyPowerDomain, args: [-drcFile, "{rpt.mv_check}"], when: "{upf_files}" }
       save:
         - { cmd: saveDesign, args: ["{out.db}"] }
 
@@ -117,6 +170,8 @@ stages:
       report:
         - { cmd: report_timing, args: [">", "{rpt.global_timing}"] }
         - { cmd: reportCongestion, args: [-overflow, ">", "{rpt.congestion}"] }
+        # Post-place utilization/density (flow declares rpt.utilization).
+        - { cmd: summaryReport, args: [-noHtml, -outfile, "{rpt.utilization}"] }
       save:
         - { cmd: saveDesign, args: ["{out.db}"] }
 
@@ -153,6 +208,8 @@ stages:
       report:
         - { cmd: report_timing, args: [">", "{rpt.global_timing}"] }
         - { cmd: verify_drc, args: [">", "{rpt.drc}"] }
+        # Post-route congestion (flow declares rpt.congestion).
+        - { cmd: reportCongestion, args: [-overflow, ">", "{rpt.congestion}"] }
       write:
         - { cmd: saveDesign, args: ["{out.db}"] }
         - { cmd: saveNetlist, args: ["{out.netlist}"] }
@@ -175,10 +232,11 @@ metrics:
     unit: ns
   clock_skew_ns:
     from: rpt.clock_qor
-    # report_clock_timing -type summary: anchored on the "Maximum skew:" label,
-    # then the first row carrying two floats (skew, latency) + edge letter.
-    # (Un-anchored, any two-float row earlier in the report would win.)
-    pattern: 'Maximum skew:[\s\S]*?^\s+([\d.]+)\s+-?[\d.]+\s+[rf]\b'
+    # report_clock_timing, BOTH output shapes: '-type summary' has a labeled
+    # "Maximum skew:" section; '-type skew' is a bare Skew/Latency table. Anchor
+    # on either, then take the first row carrying two floats (skew, latency) +
+    # edge letter — latency-only rows carry one float and don't match.
+    pattern: '(?:Maximum skew:|Skew\s+Latency)[\s\S]*?^\s+([\d.]+)\s+-?[\d.]+\s+[rf]\b'
     unit: ns
   drc_violations:
     from: rpt.drc
@@ -193,3 +251,14 @@ metrics:
   mv_violations:
     from: rpt.mv_check
     pattern: '(\d+)\s+violation'
+  pg_via_violations:
+    from: rpt.pg
+    # verifyPowerVia: clean runs say "Found no problems or warnings." (words, no
+    # number) -> clean_pattern maps that to 0; otherwise capture the count.
+    pattern: 'Found (\d+) problem'
+    clean_pattern: 'Found no problems'
+  utilization_pct:
+    from: rpt.design
+    # checkFPlan -reportUtil: "Core Utilization = 69.930803" (percent).
+    pattern: 'Core Utilization\s*=\s*([\d.]+)'
+    unit: pct

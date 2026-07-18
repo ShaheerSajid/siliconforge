@@ -22,8 +22,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-# Slot values that can be bound into commands.
-SlotValue = str | int | float | bool | list[str] | None
+# Slot values that can be bound into commands. list[dict] carries structured
+# foreach elements (e.g. MMMC corners) — rendered via {item.<key>} references.
+SlotValue = str | int | float | bool | list[str] | list[dict[str, Any]] | None
 
 # Number: plain decimal or scientific notation (timing/leakage thresholds like 1e-9).
 _NUM = r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
@@ -97,18 +98,28 @@ class CommandSpec(SFModel):
     cmd: str
     args: list[str | int | float] = Field(default_factory=list)
     enabled: bool = True
-    when: str | None = None  # "{slot}": skip if slot empty/unset; "!{slot}": inverse
+    # "{slot}": skip if slot empty/unset; "!{slot}": inverse. A LIST of guards
+    # is AND semantics — every guard must pass (e.g. ["!{corners}", "{qrc_tech}"]).
+    when: str | list[str] | None = None
 
     @field_validator("when")
     @classmethod
-    def _when_is_slot_ref(cls, v: str | None) -> str | None:
+    def _when_is_slot_ref(cls, v: str | list[str] | None) -> str | list[str] | None:
         # A bare literal (e.g. 'when: enabled') is always truthy and the guard
         # silently never skips — reject the typo at load time.
-        if v is not None and not re.fullmatch(r"!?\{[A-Za-z_][\w.]*\}", v.strip()):
-            raise ValueError(
-                f"when must be a slot guard like '{{slot}}' or '!{{slot}}' (got {v!r})"
-            )
+        guards = [v] if isinstance(v, str) else (v or [])
+        for g in guards:
+            if not re.fullmatch(r"!?\{[A-Za-z_][\w.]*\}", g.strip()):
+                raise ValueError(
+                    f"when must be a slot guard like '{{slot}}' or '!{{slot}}' (got {g!r})"
+                )
         return v
+
+    @property
+    def when_guards(self) -> list[str]:
+        if self.when is None:
+            return []
+        return [self.when] if isinstance(self.when, str) else list(self.when)
     foreach: str | None = None  # list slot: emit once per element, element = {item}
     note: str | None = None  # per-command rationale, shown in the GUI
 
@@ -149,6 +160,10 @@ class MetricSpec(SFModel):
     pattern: str  # regex; first capture group is the value
     unit: str | None = None
     scale: float = 1.0
+    # Some EDA reports phrase the clean case in WORDS with no number to capture
+    # (e.g. verifyPowerVia: "Found no problems or warnings."). When this regex
+    # matches, the metric is 0 and `pattern` is not consulted.
+    clean_pattern: str | None = None
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -161,6 +176,16 @@ class MetricSpec(SFModel):
             raise ValueError(f"invalid regex: {e}")
         if rx.groups < 1:
             raise ValueError("pattern needs one capture group ( ) around the value")
+        return v
+
+    @field_validator("clean_pattern")
+    @classmethod
+    def _clean_compilable(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                re.compile(v)
+            except re.error as e:
+                raise ValueError(f"invalid clean_pattern regex: {e}")
         return v
 
 
@@ -224,6 +249,10 @@ class GateSpec(SFModel):
     check: str  # "<op> <number>", e.g. ">= 0"
     on_fail: Literal["warn", "stop"] = "warn"
     message: str | None = None
+    # Applicability: name of an INPUT slot; when that slot was empty at generate
+    # time the gate is skipped entirely (not "no data"). E.g. the multivoltage
+    # gate applies only when the design has UPF: `applies: upf_files`.
+    applies: str | None = None
 
     @field_validator("check")
     @classmethod
@@ -319,8 +348,20 @@ class RecipeDef(SFModel):
 # --------------------------------------------------------------------------- #
 # Project / design (design.yaml)
 # --------------------------------------------------------------------------- #
+class PVT(SFModel):
+    """One process/voltage/temperature point (drives UPF-voltage validation)."""
+
+    process: str | None = None  # ss / tt / ff / ssg / ffg ...
+    voltage: float | None = None  # volts
+    temp: float | None = None  # celsius
+
+
 class LibraryCorner(SFModel):
     name: str = "typical"
+    # PVT identity of this corner + optional Vt flavor (svt/lvt/hvt). A corner
+    # may carry MULTIPLE timing libs (multi-Vt lib group for one PVT point).
+    pvt: PVT | None = None
+    vt_class: str | None = None
     search_paths: list[str] = Field(default_factory=list)
     timing_libs: list[str] = Field(default_factory=list)
     # Cadence / LEF-based physical views
@@ -464,11 +505,25 @@ class StageChoice(SFModel):
     lsf: LSFConfig | None = None  # per-stage LSF override
 
 
+class UPFConfig(SFModel):
+    """Power-intent voltage assignment: domain name -> supply voltage (V).
+
+    Cross-checked against active corners' ``pvt.voltage`` at validation.
+    """
+
+    domains: dict[str, float] = Field(default_factory=dict)
+
+
 class ProjectDef(SFModel):
     design: DesignCore
     tech: str | None = None  # path to a tech/<pdk>/tech.yaml, relative to project root
     vars: dict[str, str] = Field(default_factory=dict)
     libraries: list[LibraryCorner] = Field(default_factory=list)
+    # MMMC activation: check type -> active corner names from the library
+    # catalog, e.g. {setup: [ss_0p72v_125c], hold: [ff_0p88v_m40c]}.
+    # Absent/empty -> single-corner behavior (libraries[0]), no migration needed.
+    corners: dict[str, list[str]] = Field(default_factory=dict)
+    upf: UPFConfig = Field(default_factory=UPFConfig)
     flow: dict[str, StageChoice] = Field(default_factory=dict)
     environment: EnvConfig = Field(default_factory=EnvConfig)
     lsf: LSFConfig = Field(default_factory=LSFConfig)
@@ -487,6 +542,9 @@ class RunManifest(SFModel):
     created: str  # ISO timestamp
     design: str
     params: dict[str, SlotValue] = Field(default_factory=dict)
+    # Bound input slots at generate time (audit + gate `applies:` evaluation).
+    # Empty on manifests from before this field existed.
+    inputs: dict[str, SlotValue] = Field(default_factory=dict)
     reports: dict[str, str] = Field(default_factory=dict)  # slot -> relative path
     outputs: dict[str, str] = Field(default_factory=dict)
     script: str = "run.tcl"

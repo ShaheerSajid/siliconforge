@@ -242,6 +242,28 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tech_scan(args: argparse.Namespace) -> int:
+    """Draft a tech.yaml corner catalog from a PDK lib/ directory."""
+    from .core.techscan import draft_yaml, scan_lib_dir
+
+    lib_dir = Path(args.lib_dir)
+    if not lib_dir.is_dir():
+        raise SFError(f"not a directory: {lib_dir}")
+    corners, leftovers = scan_lib_dir(lib_dir, pdk_var=args.pdk_var)
+    if not corners:
+        raise SFError(
+            f"no TSMC-style '<family><proc><V>v<T>c.lib' names found in {lib_dir} "
+            f"({len(leftovers)} other .lib files)"
+        )
+    text = draft_yaml(corners, leftovers)
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"draft written to {args.out} ({len(corners)} corners)")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sf", description="SiliconForge — one RTL-to-GDS flow, many tools.",
@@ -253,6 +275,16 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("validate", help="validate all project files").set_defaults(func=cmd_validate)
     sub.add_parser("tools", help="list available tools").set_defaults(func=cmd_tools)
+
+    p = sub.add_parser("tech", help="tech/PDK helpers")
+    tech_sub = p.add_subparsers(dest="tech_command", required=True)
+    p = tech_sub.add_parser(
+        "scan", help="draft a corner catalog from a PDK lib/ directory (filename PVT parsing)"
+    )
+    p.add_argument("lib_dir", help="host path to the PDK's lib/ dir (the .lib files)")
+    p.add_argument("--pdk-var", default="PDK", help="var name used in drafted paths (default: PDK)")
+    p.add_argument("--out", default=None, help="write the draft here instead of stdout")
+    p.set_defaults(func=cmd_tech_scan)
     sub.add_parser("flows", help="list available stages").set_defaults(func=cmd_flows)
 
     p = sub.add_parser("recipes", help="list recipes")

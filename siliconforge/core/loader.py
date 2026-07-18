@@ -132,16 +132,22 @@ class Project:
         """The project with its ``tech:`` PDK merged in — used for binding.
 
         ``vars`` and ``libraries`` from the referenced tech file are the base; the
-        project's own inline values override them (per-key for ``vars``, wholesale
-        for ``libraries``). The raw project is left untouched, so ``save_design``
-        never inlines PDK paths back into ``design.yaml``.
+        project's own inline values override them — per-key for ``vars``, and
+        NAME-KEYED for ``libraries`` (a project corner with the same name replaces
+        the tech's; new names are appended after the tech catalog). So a project
+        can add or tweak one corner without repeating the whole catalog. The raw
+        project is left untouched, so ``save_design`` never inlines PDK paths
+        back into ``design.yaml``.
         """
         if self._tech is None:
             return self.project
+        by_name = {lib.name: lib for lib in self.project.libraries}
+        libraries = [by_name.pop(lib.name, lib) for lib in self._tech.libraries]
+        libraries += [lib for lib in self.project.libraries if lib.name in by_name]
         return self.project.model_copy(
             update={
                 "vars": {**self._tech.vars, **self.project.vars},
-                "libraries": self.project.libraries or self._tech.libraries,
+                "libraries": libraries,
             }
         )
 
@@ -249,7 +255,11 @@ class Project:
                                       f"stage '{stage}' command '{cspec.cmd}' foreach "
                                       f"references unknown slot '{cspec.foreach}'")
                             )
-                        for token in _slot_tokens(cspec.str_args + ([cspec.when] if cspec.when else [])):
+                        for token in _slot_tokens(cspec.str_args + cspec.when_guards):
+                            # {item.<key>} is a structured-foreach element field —
+                            # only checkable at render time.
+                            if cspec.foreach and token.startswith("item."):
+                                continue
                             if token not in cmd_universe:
                                 issues.append(
                                     Issue("error", f"tools/{tool.tool}.yaml",
@@ -344,6 +354,39 @@ class Project:
                 issues.append(Issue("warning", where,
                                     f"hook anchor '{point}' matches no group or command id "
                                     f"in stage '{hook.stage}' — it will not be injected"))
+
+        # MMMC corner activation + UPF voltage cross-checks.
+        resolved = self.resolved_design
+        catalog = {lib.name: lib for lib in resolved.libraries}
+        active_names: list[str] = []
+        for check, names in (resolved.corners or {}).items():
+            for n in names:
+                if n not in catalog:
+                    issues.append(Issue(
+                        "error", "design.yaml",
+                        f"corners.{check}: unknown corner '{n}' "
+                        f"(library catalog has: {', '.join(catalog) or '(none)'})"))
+                elif n not in active_names:
+                    active_names.append(n)
+        if resolved.corners and not self.project.design.sdc_files:
+            issues.append(Issue(
+                "error", "design.yaml",
+                "corners: MMMC analysis views need timing intent — add sdc_files"))
+        domain_voltages = set(resolved.upf.domains.values())
+        for n in active_names:
+            pvt = catalog[n].pvt
+            if pvt is None or pvt.voltage is None:
+                issues.append(Issue(
+                    "warning", "design.yaml",
+                    f"corner '{n}' is active but its library entry declares no "
+                    f"pvt.voltage — UPF voltage cross-check skipped for it"))
+            elif domain_voltages and not any(
+                abs(pvt.voltage - v) < 1e-3 for v in domain_voltages
+            ):
+                issues.append(Issue(
+                    "warning", "design.yaml",
+                    f"corner '{n}' is {pvt.voltage} V but no UPF domain supply matches "
+                    f"(domains: {resolved.upf.domains}) — check the corner/voltage pairing"))
         return issues
 
 

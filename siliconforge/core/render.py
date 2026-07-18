@@ -92,8 +92,9 @@ def _render_command(
 ) -> list[str]:
     if not cspec.enabled:
         return []
-    if cspec.when is not None:
-        guard = cspec.when.strip()
+    # All guards must pass (a list is AND semantics).
+    for raw_guard in cspec.when_guards:
+        guard = raw_guard.strip()
         negate = guard.startswith("!")
         if negate:
             guard = guard[1:].strip()
@@ -120,7 +121,10 @@ def _render_command(
 
     if cspec.foreach is None:
         return [emit(slots)]
-    # foreach: one command per element of a list slot, exposed as {item}.
+    # foreach: one command per element of a list slot. Scalar elements are
+    # exposed as {item}; dict elements (structured lists, e.g. MMMC corners)
+    # expose each key as {item.<key>} — and {item} itself resolves to the
+    # element's 'name' when present.
     if cspec.foreach not in slots:
         raise RenderError(f"{where}: 'foreach' references unknown slot '{cspec.foreach}'")
     values = slots[cspec.foreach]
@@ -128,7 +132,15 @@ def _render_command(
         return []
     if not isinstance(values, list):
         raise RenderError(f"{where}: 'foreach' slot '{cspec.foreach}' is not a list")
-    return [emit({**slots, "item": v}) for v in values]
+
+    def locals_for(v) -> dict[str, SlotValue]:
+        if isinstance(v, dict):
+            item_slots = {f"item.{k}": val for k, val in v.items()}
+            item_slots["item"] = v.get("name", "")
+            return {**slots, **item_slots}
+        return {**slots, "item": v}
+
+    return [emit(locals_for(v)) for v in values]
 
 
 def _anchor_maps(
