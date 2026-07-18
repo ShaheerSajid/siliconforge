@@ -44,6 +44,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def stage_hooks(project: Project, stage: str, tool_id: str):
+    """Project hooks that apply to this stage + tool (tool=None means any tool)."""
+    return [
+        h for h in project.design.hooks
+        if h.stage == stage and (h.tool is None or h.tool == tool_id)
+    ]
+
+
 def resolve_choice(
     project: Project, stage: str, tool_id: str | None, recipe: str | None
 ) -> StageChoice:
@@ -73,6 +81,36 @@ def _next_run_id(runs_stage_dir: Path, stage: str, tool: str) -> str:
     return f"{stage}-{tool}-{highest + 1:04d}"
 
 
+def _prev_outputs(project: Project, stage: str) -> dict[str, str]:
+    """Absolute output paths handed off from the preceding stage's newest run.
+
+    Walks stages with a smaller ``flow.order`` (nearest first) and returns the
+    ``manifest.outputs`` (slot -> absolute path) of the newest run that has them,
+    preferring a successfully-executed run. Empty if there is no prior run yet.
+    """
+    cur_order = project.flow(stage).order
+    earlier = sorted(
+        (f for f in project.flows() if f.order < cur_order),
+        key=lambda f: f.order,
+        reverse=True,
+    )
+    for flow in earlier:
+        runs = list_runs(project, flow.stage)  # newest first
+        runs.sort(key=lambda r: (r.get("exec_status") == "succeeded", r["created"]), reverse=True)
+        for r in runs:
+            run_dir = Path(r["path"])
+            try:
+                manifest = load_manifest(run_dir)
+            except RunError:
+                continue
+            if manifest.outputs:
+                return {
+                    slot: str((run_dir / rel).resolve())
+                    for slot, rel in manifest.outputs.items()
+                }
+    return {}
+
+
 def generate_run(
     project: Project,
     stage: str,
@@ -85,15 +123,19 @@ def generate_run(
     choice = resolve_choice(project, stage, tool_id, recipe)
     tool = project.tool(choice.tool)
     # resolve_paths: the script runs with cwd=<run_dir>, so input files must be
-    # absolute (relative to the project root) to be found.
-    slots = bind_slots(project, flow, choice, overrides, resolve_paths=True)
+    # absolute (relative to the project root) to be found. prev_outputs feeds the
+    # `from: prev.*` stage-handoff inputs from the preceding stage's run.
+    slots = bind_slots(
+        project, flow, choice, overrides,
+        resolve_paths=True, prev_outputs=_prev_outputs(project, stage),
+    )
 
     runs_stage_dir = project.runs_root / stage
     run_id = _next_run_id(runs_stage_dir, stage, tool.tool)
     created = _now()
     script = render_script(
         tool, flow, slots, design_name=project.design.design.name,
-        run_id=run_id, created=created,
+        run_id=run_id, created=created, hooks=stage_hooks(project, stage, tool.tool),
     )
 
     run_dir = runs_stage_dir / run_id
@@ -247,6 +289,8 @@ def execute_run(
             f"tool '{tool.tool}' has no 'launch:' block — add one so SiliconForge can run it"
         )
     cmd = build_launch_command(tool.launch, manifest.script)
+    # Site/licensing prefix (e.g. faketime) applies to every backend uniformly.
+    cmd = list(project.design.environment.command_prefix) + cmd
     runner = get_runner(backend)
     lsf = _lsf_for(project, manifest.stage) if backend == "lsf" else None
     state = runner.submit(

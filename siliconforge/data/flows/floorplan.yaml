@@ -18,11 +18,23 @@ group_docs:
   report: "Floorplan, utilization, PG and multivoltage checks"
   save: "Save the floorplan block"
 
-# Block-based handoff: the shared NDM library + labeled blocks, not files.
+# Handoff supports both styles: Fusion Compiler's shared NDM library + labeled
+# blocks, OR Cadence/Innovus's file inputs (synthesized netlist + LEF/lib/QRC)
+# with a DB passed stage-to-stage. Everything below is optional so either tool
+# binds cleanly; each tool's mapping consumes the slots it needs.
 inputs:
   top: { from: design.top, required: true }
-  design_lib: { from: vars.DESIGN_LIB, required: true }
+  design_lib: { from: vars.DESIGN_LIB } # FC NDM library (Cadence omits)
   upf_files: { from: design.upf_files }
+  # Cadence/Innovus: synthesized netlist (handed off from synthesis) + views
+  netlist_in: { from: prev.out.netlist }
+  scandef_in: { from: prev.out.scandef } # DFT scan chains (empty if DFT off)
+  sdc_files: { from: design.sdc_files }
+  timing_libs: { from: "libraries[0].timing_libs" }
+  lib_search_paths: { from: "libraries[0].search_paths" }
+  tech_lef: { from: "libraries[0].tech_lef" }
+  lef_files: { from: "libraries[0].lef_files" }
+  qrc_tech: { from: "libraries[0].qrc_tech" }
 
 params:
   block_in:
@@ -45,6 +57,11 @@ params:
     default: 10.0
     level: standard
     doc: "Core-to-die offset in microns"
+  process_node:
+    type: int
+    default: 65
+    level: standard
+    doc: "Process node (nm) for setDesignMode -process"
   voltage_areas:
     type: list
     default: []
@@ -56,6 +73,10 @@ reports:
   utilization: { slot: rpt.utilization, default: "reports/utilization.rpt" }
   pg: { slot: rpt.pg, default: "reports/pg_check.rpt" }
   mv_check: { slot: rpt.mv_check, default: "reports/mv_check.rpt" }
+
+# Physical DB handed to placement (Innovus write_db / FC uses its block label).
+outputs:
+  db: { slot: out.db, default: "outputs/{top}.floorplan.db" }
 
 knowledge:
   rationale:

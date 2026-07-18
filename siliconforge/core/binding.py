@@ -127,27 +127,37 @@ def bind_slots(
     choice: StageChoice,
     overrides: dict[str, SlotValue] | None = None,
     resolve_paths: bool = False,
+    prev_outputs: dict[str, SlotValue] | None = None,
 ) -> dict[str, SlotValue]:
     """Produce the full slot map for one stage run.
 
     ``resolve_paths`` absolutizes design input file paths against the project root
     — used by ``generate_run`` so the emitted script works from the run directory.
     Preview leaves them relative (illustrative).
+
+    ``prev_outputs`` feeds ``from: prev.<slot>`` inputs (stage handoff): the
+    (already-absolute) output paths of the preceding stage's run, keyed by output
+    slot (e.g. ``out.netlist``, ``out.db``). ``None`` -> such inputs resolve empty.
     """
     overrides = overrides or {}
+    prev_outputs = prev_outputs or {}
     variables = project.design.vars
     slots: dict[str, SlotValue] = {}
     missing: list[str] = []
 
-    # 1. Inputs — fed from the design (stage handoff contract).
+    # 1. Inputs — fed from the design, or handed off from the previous stage.
     for name, ispec in flow.inputs.items():
-        try:
-            value = _dotted_lookup(project.design, ispec.from_)
-        except BindError:
-            value = None
-        value = expand_vars(value, variables)
-        if resolve_paths and value and _PATH_INPUT_RE.match(ispec.from_):
-            value = _absolutize(value, project.root)
+        if ispec.from_.startswith("prev."):
+            # Stage handoff: value is the prior run's output (already absolute).
+            value = prev_outputs.get(ispec.from_[len("prev.") :])
+        else:
+            try:
+                value = _dotted_lookup(project.design, ispec.from_)
+            except BindError:
+                value = None
+            value = expand_vars(value, variables)
+            if resolve_paths and value and _PATH_INPUT_RE.match(ispec.from_):
+                value = _absolutize(value, project.root)
         if ispec.required and not value:
             missing.append(f"input '{name}' (from {ispec.from_} — set it in design.yaml)")
         slots[name] = value

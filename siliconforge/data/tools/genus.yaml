@@ -38,6 +38,18 @@ stages:
         - id: library
           cmd: set_db
           args: [library, "{timing_libs}"]
+        # DFT: scan style when enabled; plain (non-scan) flops when disabled.
+        - id: dft_scan_style
+          cmd: set_db
+          args: [dft_scan_style, "{scan_style}"]
+          when: "{dft_enable}"
+        - id: no_scan_seqs
+          cmd: set_db
+          args: [use_scan_seqs_for_non_dft, "false"]
+          note: >-
+            Keep scan pins free for DFT: don't let functional logic (e.g. the
+            counter enable) consume a scan flop's mux. Plain flops when DFT off;
+            DFT-reserved scan flops (stitched by connect_scan_chains) when on.
       read:
         - id: read_rtl
           cmd: read_hdl
@@ -45,6 +57,11 @@ stages:
           note: "-sv = SystemVerilog; change to -vhdl or drop for plain Verilog"
       elaborate:
         - { cmd: elaborate, args: ["{top}"] }
+        # DFT: create the scan-enable port on the elaborated design.
+        - id: shift_enable
+          cmd: define_shift_enable
+          args: [-name, SE, -active, high, -create_port, "{scan_enable_port}"]
+          when: "{dft_enable}"
       constrain:
         - id: read_sdc
           cmd: read_sdc
@@ -58,6 +75,10 @@ stages:
         - { cmd: syn_generic }
         - { cmd: syn_map }
         - { cmd: syn_opt }
+        # DFT: check scannability, convert DFT-clean flops to scan, stitch chains.
+        - { cmd: check_dft_rules, when: "{dft_enable}" }
+        - { cmd: convert_to_scan, when: "{dft_enable}" }
+        - { cmd: connect_scan_chains, args: [-auto_create_chains], when: "{dft_enable}" }
       report:
         - { cmd: report_timing, args: ["-max_paths", "{max_paths}", ">", "{rpt.timing}"] }
         - { cmd: report_area, args: [">", "{rpt.area}"] }
@@ -68,6 +89,8 @@ stages:
         - { cmd: write_sdc, args: [">", "{out.sdc}"] }
         - { cmd: write_sdf, args: [">", "{out.sdf}"] }
         - { cmd: write_db, args: ["{out.db}"] }
+        # DFT: scan chain definition for P&R (Innovus reads this via defIn).
+        - { cmd: write_scandef, args: [">", "{out.scandef}"], when: "{dft_enable}" }
 
 # How to pull canonical metrics out of THIS tool's report text.
 # first capture group = the value; scale converts to the canonical unit.

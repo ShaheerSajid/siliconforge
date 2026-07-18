@@ -29,6 +29,7 @@ from ..core import (
     refresh_exec,
     resolve_choice,
     run_pipeline,
+    stage_hooks,
 )
 from ..core.binding import bind_slots
 from ..core.models import ProjectDef, SlotValue, ToolDef
@@ -86,7 +87,8 @@ def create_app(project_dir: str | Path = ".") -> FastAPI:
         tool = project.tool(choice.tool)
         slots = bind_slots(project, flow, choice, req.overrides)
         script = render_script(
-            tool, flow, slots, design_name=project.design.design.name
+            tool, flow, slots, design_name=project.design.design.name,
+            hooks=stage_hooks(project, req.stage, tool.tool),
         )
         return {
             "stage": req.stage,

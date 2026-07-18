@@ -33,6 +33,10 @@ inputs:
   timing_libs: { from: "libraries[0].timing_libs" }
   lib_search_paths: { from: "libraries[0].search_paths" }
   upf_files: { from: design.upf_files } # UPF power intent (Fusion Compiler MV)
+  # DFT / scan (design-wide config; drives Genus scan stitching + scandef)
+  dft_enable: { from: dft.enable }
+  scan_style: { from: dft.scan_style }
+  scan_enable_port: { from: dft.scan_enable_port }
   # Fusion Compiler NDM collateral + block handoff (unused by Genus/DC)
   design_lib: { from: vars.DESIGN_LIB }
   ndm_ref_libs: { from: "libraries[0].ndm_ref_libs" }
@@ -76,6 +80,7 @@ outputs:
   sdc: { slot: out.sdc, default: "outputs/{top}.mapped.sdc" }
   sdf: { slot: out.sdf, default: "outputs/{top}.sdf" }
   db: { slot: out.db, default: "outputs/{top}.db" }
+  scandef: { slot: out.scandef, default: "outputs/{top}.scandef" } # DFT scan chains -> P&R
 
 # ---------------------------------------------------------------------------
 # Methodology knowledge — the differentiator. Experts author this; juniors see

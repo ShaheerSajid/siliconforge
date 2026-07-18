@@ -252,6 +252,29 @@ class Project:
                     issues.append(Issue("error", where,
                                         f"flow.{stage}: override for unknown param '{pname}' "
                                         f"(params: {', '.join(flow.params) or '(none)'})"))
+
+        # Project Tcl hooks: anchor must name a real group or command id.
+        for i, hook in enumerate(self.project.hooks):
+            where = f"design.yaml hooks[{i}]"
+            if hook.stage not in self._flows:
+                issues.append(Issue("warning", where,
+                                    f"hook targets stage '{hook.stage}' which has no flow"))
+                continue
+            _, point = hook.anchor
+            flow = self.flow(hook.stage)
+            tool_ids = (
+                [hook.tool] if hook.tool
+                else [c.tool for s, c in self.project.flow.items() if s == hook.stage]
+            )
+            cmd_ids: set[str] = set()
+            for tid in tool_ids:
+                if tid in self._tools and hook.stage in self.tool(tid).stages:
+                    for cmds in self.tool(tid).stages[hook.stage].groups.values():
+                        cmd_ids |= {c.id for c in cmds if c.id}
+            if point not in flow.group_order and point not in cmd_ids:
+                issues.append(Issue("warning", where,
+                                    f"hook anchor '{point}' matches no group or command id "
+                                    f"in stage '{hook.stage}' — it will not be injected"))
         return issues
 
 

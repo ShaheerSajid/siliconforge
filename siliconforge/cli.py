@@ -32,6 +32,7 @@ from .core import (
     resolve_choice,
     run_pipeline,
     run_stage,
+    stage_hooks,
 )
 from .core.binding import bind_slots
 from .core.render import render_script
@@ -58,7 +59,10 @@ def _preview_text(project: Project, stage: str, tool_id: str | None,
     choice = resolve_choice(project, stage, tool_id, recipe)
     tool = project.tool(choice.tool)
     slots = bind_slots(project, flow, choice, overrides)
-    return render_script(tool, flow, slots, design_name=project.design.design.name)
+    return render_script(
+        tool, flow, slots, design_name=project.design.design.name,
+        hooks=stage_hooks(project, stage, tool.tool),
+    )
 
 
 # ---------------------------- commands ------------------------------------- #
@@ -312,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("pipeline", help="run configured stages in order, halting on a stop gate")
     p.add_argument("--from", dest="from_stage", default=None)
     p.add_argument("--to", dest="to_stage", default=None)
-    p.add_argument("--backend", default="local", choices=["local", "lsf"])
+    p.add_argument("--backend", default="local", choices=["local", "lsf", "docker"])
     p.set_defaults(func=cmd_pipeline)
 
     p = sub.add_parser("serve", help="start the API + GUI server")

@@ -19,6 +19,7 @@ from .runs import (
     resolve_choice,
     run_pipeline,
     run_stage,
+    stage_hooks,
 )
 
 __all__ = [
@@ -46,4 +47,5 @@ __all__ = [
     "resolve_choice",
     "run_pipeline",
     "run_stage",
+    "stage_hooks",
 ]

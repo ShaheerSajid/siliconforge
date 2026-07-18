@@ -18,8 +18,10 @@ group_docs:
 
 inputs:
   top: { from: design.top, required: true }
-  design_lib: { from: vars.DESIGN_LIB, required: true }
+  design_lib: { from: vars.DESIGN_LIB } # FC NDM library (Cadence omits)
   upf_files: { from: design.upf_files }
+  db_in: { from: prev.out.db } # Innovus DB handed off from floorplan
+  scan_reorder: { from: dft.reorder } # DFT: reorder scan chains after placement
 
 params:
   block_in:
@@ -49,6 +51,9 @@ reports:
   qor: { slot: rpt.qor, default: "reports/qor.rpt" }
   congestion: { slot: rpt.congestion, default: "reports/congestion.rpt" }
   utilization: { slot: rpt.utilization, default: "reports/utilization.rpt" }
+
+outputs:
+  db: { slot: out.db, default: "outputs/{top}.place.db" }
 
 knowledge:
   rationale:

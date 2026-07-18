@@ -355,6 +355,10 @@ class EnvConfig(SFModel):
 
     setup: list[str] = Field(default_factory=list)
     docker: DockerConfig | None = None
+    # Prepended to every tool command (before the executable). Site/licensing
+    # workarounds live here, e.g. ["faketime", "2022-09-01"] when a license
+    # server is date-broken. Removable without touching any tool definition.
+    command_prefix: list[str] = Field(default_factory=list)
 
 
 class LSFConfig(SFModel):
@@ -365,6 +369,47 @@ class LSFConfig(SFModel):
     resource: str | None = None  # -R "..."
     project: str | None = None  # -P
     extra: list[str] = Field(default_factory=list)  # extra bsub args
+
+
+class DFTConfig(SFModel):
+    """Design-wide DFT / scan configuration.
+
+    ``enable`` turns scan insertion on for the whole design: synthesis stitches
+    scan chains and writes a scandef; P&R reads it for scan-aware placement +
+    reorder. Off -> synthesis maps to plain (non-scan) flops. Exposed to tool
+    mappings as flow inputs via ``from: dft.*``.
+    """
+
+    enable: bool = False
+    scan_style: str = "muxed_scan"
+    scan_enable_port: str = "scan_en"
+    reorder: bool = True
+
+
+class HookSpec(SFModel):
+    """User Tcl injected into a generated script (the project-level escape hatch).
+
+    Anchored ``before`` or ``after`` (exactly one) a **group name or a command
+    ``id``** in that stage — so hooks can land between any two commands. ``tool``
+    limits the hook to one tool (default: any tool that runs the stage). ``lines``
+    are Tcl; ``{slot}`` references are substituted (``{{}}`` escapes literal braces).
+    """
+
+    stage: str
+    tool: str | None = None
+    before: str | None = None
+    after: str | None = None
+    lines: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_anchor(self) -> "HookSpec":
+        if bool(self.before) == bool(self.after):
+            raise ValueError("hook needs exactly one of 'before:' or 'after:' (a group or command id)")
+        return self
+
+    @property
+    def anchor(self) -> tuple[str, str]:
+        return ("before", self.before) if self.before else ("after", self.after)  # type: ignore[return-value]
 
 
 class StageChoice(SFModel):
@@ -383,6 +428,8 @@ class ProjectDef(SFModel):
     flow: dict[str, StageChoice] = Field(default_factory=dict)
     environment: EnvConfig = Field(default_factory=EnvConfig)
     lsf: LSFConfig = Field(default_factory=LSFConfig)
+    dft: DFTConfig = Field(default_factory=DFTConfig)
+    hooks: list[HookSpec] = Field(default_factory=list)
     runs_dir: str = "runs"
 
 

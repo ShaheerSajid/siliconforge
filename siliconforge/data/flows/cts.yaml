@@ -17,8 +17,9 @@ group_docs:
 
 inputs:
   top: { from: design.top, required: true }
-  design_lib: { from: vars.DESIGN_LIB, required: true }
+  design_lib: { from: vars.DESIGN_LIB } # FC NDM library (Cadence omits)
   upf_files: { from: design.upf_files }
+  db_in: { from: prev.out.db } # Innovus DB handed off from placement
 
 params:
   block_in:
@@ -40,6 +41,9 @@ params:
 reports:
   global_timing: { slot: rpt.global_timing, default: "reports/global_timing.rpt" }
   clock_qor: { slot: rpt.clock_qor, default: "reports/clock_qor.rpt" }
+
+outputs:
+  db: { slot: out.db, default: "outputs/{top}.cts.db" }
 
 knowledge:
   rationale:

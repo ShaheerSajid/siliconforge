@@ -143,22 +143,39 @@ next" suggestions; experts author it. That's the point.
 
 ## Status & roadmap
 
-**Increment 1 (this repo): the synthesis vertical slice** — engine, Genus + DC
-mappings, CLI, API, GUI, example project with captured sample reports, 37
-tests. Verified by generated-script structure and parse/gate tests (commercial
-tools aren't runnable in CI).
+**Full RTL→GDS on real silicon tools.** SiliconForge drives a complete flow on a
+real **TSMC 65nm** PDK through real **Cadence Genus + Innovus** (in a Docker
+container) — verified end to end on the `examples/counter65` MAC:
 
-Next: floorplan → place → CTS → route (Innovus / ICC2), signoff
-(Tempus / PrimeTime, Pegasus / ICV), MMMC corners, optional run launcher, an
-open-source mapping (Yosys) for license-free end-to-end CI — and then the AI
-layer for time-to-silicon: recipe suggestion, parameter tuning, report triage
-and closure guidance over the accumulated runs, metrics and captured
-methodology.
+    synthesis (Genus, real DFT scan) → floorplan → place-opt → CTS → route + SI-opt → GDS
+
+produced by `sf pipeline --backend docker --from synthesis --to route`, with every
+methodology gate green (timing, congestion, clock skew, DRC) and metrics parsed
+from real tool reports. Highlights delivered so far:
+
+- **Engine**: schema/loader/binding/renderer, metric extraction, gates/decisions,
+  run manifests + ingest; **Docker execution backend** (`docker exec` into the
+  tool container); auto-threaded stage handoff (`from: prev.out.*`).
+- **Tools as data**: Genus + Design Compiler (synthesis), Fusion Compiler (RTL→GDS,
+  multivoltage), and **Innovus** (floorplan/place/CTS/route on 65nm).
+- **Configurable DFT/scan** (design-wide `dft:` block — Genus stitches chains +
+  scandef, Innovus reads it for scan-aware place/reorder) and **user Tcl hooks**
+  (inject anywhere: before/after any group or command id, with slot substitution).
+- **74 tests** (golden scripts, parsing, gates, API, hooks/DFT, plus metric tests
+  against captured *real* Genus & Innovus reports).
+
+Next: signoff (Tempus / PrimeTime, Quantus / StarRC, PVS / ICV / Calibre), MMMC
+multi-corner, and the AI layer for time-to-silicon (recipe suggestion, parameter
+tuning, report triage, closure guidance) over the accumulated runs + methodology.
+
+> Real-tool note: the tool container must have the `en_US` locale generated
+> (`localedef -c -i en_US -f ISO-8859-1 en_US`) or Innovus `optDesign` aborts in
+> `std::locale`; the license date is faked per-project via `environment.command_prefix`.
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest            # 37 tests: golden scripts, parsing, gates, API
+python -m pytest            # 74 tests: golden scripts, parsing, gates, API, DFT/hooks, real reports
 cd frontend && npm run dev  # GUI dev server (proxies /api to sf serve)
 ```

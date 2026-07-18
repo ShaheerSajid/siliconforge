@@ -2,7 +2,8 @@
 
 The renderer is completely generic — it contains no knowledge of any vendor.
 Everything tool-specific comes from the ToolDef data: command keywords, args,
-list formatting, prologue/epilogue, and raw escape-hatch blocks.
+list formatting, prologue/epilogue, and raw escape-hatch blocks. Project-level
+``hooks`` inject user Tcl before/after any group or command id.
 """
 
 from __future__ import annotations
@@ -10,9 +11,12 @@ from __future__ import annotations
 import re
 
 from .errors import RenderError
-from .models import CommandSpec, FlowDef, SlotValue, ToolDef
+from .models import CommandSpec, FlowDef, HookSpec, SlotValue, ToolDef
 
 _SLOT_RE = re.compile(r"\{([A-Za-z_][\w.]*)\}")
+
+# Sentinels for '{{'/'}}' escapes (literal braces for Tcl) during slot parsing.
+_LB, _RB = "\x00", "\x01"
 
 
 def _format_value(value: SlotValue, list_style: str) -> str:
@@ -28,8 +32,8 @@ def _truthy(value: SlotValue) -> bool:
     return bool(value)
 
 
-# Sentinels for '{{'/'}}' escapes (literal braces for Tcl) during slot parsing.
-_LB, _RB = "\x00", "\x01"
+def _restore(s: str) -> str:
+    return s.replace(_LB, "{").replace(_RB, "}")
 
 
 def _render_arg(arg: str, slots: dict[str, SlotValue], list_style: str, where: str) -> str:
@@ -40,11 +44,8 @@ def _render_arg(arg: str, slots: dict[str, SlotValue], list_style: str, where: s
     work = arg.replace("{{", _LB).replace("}}", _RB)
     tokens = _SLOT_RE.findall(work)
 
-    def restore(s: str) -> str:
-        return s.replace(_LB, "{").replace(_RB, "}")
-
     if not tokens:
-        return restore(work)
+        return _restore(work)
     # Whole-arg slot reference: lists format per tool style.
     if work == "{" + tokens[0] + "}" and len(tokens) == 1:
         name = tokens[0]
@@ -70,7 +71,20 @@ def _render_arg(arg: str, slots: dict[str, SlotValue], list_style: str, where: s
             )
         return _format_value(value, list_style)
 
-    return restore(_SLOT_RE.sub(repl, work))
+    return _restore(_SLOT_RE.sub(repl, work))
+
+
+def _render_line(line: str, slots: dict[str, SlotValue], list_style: str, where: str) -> str:
+    """Substitute ``{slot}`` references in a full (hook) Tcl line; ``{{}}`` escapes."""
+    work = line.replace("{{", _LB).replace("}}", _RB)
+
+    def repl(m: re.Match) -> str:
+        name = m.group(1)
+        if name not in slots:
+            raise RenderError(f"{where}: unknown slot '{{{name}}}'")
+        return _format_value(slots[name], list_style)
+
+    return _restore(_SLOT_RE.sub(repl, work))
 
 
 def _render_command(
@@ -79,7 +93,10 @@ def _render_command(
     if not cspec.enabled:
         return []
     if cspec.when is not None:
-        guard = cspec.when
+        guard = cspec.when.strip()
+        negate = guard.startswith("!")
+        if negate:
+            guard = guard[1:].strip()
         m = _SLOT_RE.fullmatch(guard)
         value: SlotValue
         if m:
@@ -89,7 +106,10 @@ def _render_command(
             value = slots[name]
         else:
             value = guard
-        if not _truthy(value):
+        truth = _truthy(value)
+        if negate:
+            truth = not truth
+        if not truth:
             return []
 
     def emit(local: dict[str, SlotValue]) -> str:
@@ -111,6 +131,50 @@ def _render_command(
     return [emit({**slots, "item": v}) for v in values]
 
 
+def _anchor_maps(
+    tool: ToolDef,
+    flow: FlowDef,
+    slots: dict[str, SlotValue],
+    hooks: list[HookSpec],
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], list[str]]:
+    """Resolve raw blocks + hooks into group/command before/after line maps.
+
+    Returns (grp_before, grp_after, cmd_before, cmd_after, unresolved_anchor_names).
+    Tool ``raw`` lines are verbatim (tool-author escape hatch); hook lines get
+    slot substitution (user escape hatch).
+    """
+    mapping = tool.stages[flow.stage]
+    groups = set(flow.group_order)
+    cmd_ids = {c.id for cmds in mapping.groups.values() for c in cmds if c.id}
+
+    grp_before: dict[str, list[str]] = {}
+    grp_after: dict[str, list[str]] = {}
+    cmd_before: dict[str, list[str]] = {}
+    cmd_after: dict[str, list[str]] = {}
+    unresolved: list[str] = []
+
+    # Tool raw blocks are always group-anchored, verbatim.
+    for raw in mapping.raw:
+        kind, group = raw.anchor
+        (grp_before if kind == "before" else grp_after).setdefault(group, []).extend(raw.lines)
+
+    # Project hooks: anchor may be a group name or a command id; lines substituted.
+    for hook in hooks:
+        kind, point = hook.anchor
+        rendered = [
+            _render_line(line, slots, tool.formatting.list_style,
+                         f"hook {kind}:{point}")
+            for line in hook.lines
+        ]
+        if point in groups:
+            (grp_before if kind == "before" else grp_after).setdefault(point, []).extend(rendered)
+        elif point in cmd_ids:
+            (cmd_before if kind == "before" else cmd_after).setdefault(point, []).extend(rendered)
+        else:
+            unresolved.append(f"{kind}:{point}")
+    return grp_before, grp_after, cmd_before, cmd_after, unresolved
+
+
 def render_script(
     tool: ToolDef,
     flow: FlowDef,
@@ -119,6 +183,7 @@ def render_script(
     design_name: str = "",
     run_id: str = "",
     created: str = "",
+    hooks: list[HookSpec] | None = None,
 ) -> str:
     """Render the full stage script for one tool."""
     if flow.stage not in tool.stages:
@@ -128,12 +193,9 @@ def render_script(
         )
     mapping = tool.stages[flow.stage]
     list_style = tool.formatting.list_style
-
-    before: dict[str, list[str]] = {}
-    after: dict[str, list[str]] = {}
-    for raw in mapping.raw:
-        kind, group = raw.anchor
-        (before if kind == "before" else after).setdefault(group, []).extend(raw.lines)
+    grp_before, grp_after, cmd_before, cmd_after, unresolved = _anchor_maps(
+        tool, flow, slots, hooks or []
+    )
 
     lines: list[str] = []
     title = f"{tool.display_name} — {flow.stage}"
@@ -153,9 +215,9 @@ def render_script(
 
     for group in flow.group_order:
         commands = mapping.groups.get(group, [])
-        raw_before = before.get(group, [])
-        raw_after = after.get(group, [])
-        if not commands and not raw_before and not raw_after:
+        gb = grp_before.get(group, [])
+        ga = grp_after.get(group, [])
+        if not commands and not gb and not ga:
             continue
         doc = flow.group_docs.get(group, "")
         lines.append("")
@@ -163,11 +225,23 @@ def render_script(
         rationale = flow.knowledge.rationale.get(group)
         if rationale:
             lines.append(f"# why: {rationale}")
-        lines += raw_before
+        lines += gb
         where = f"stage '{flow.stage}' group '{group}'"
         for cspec in commands:
+            if cspec.id and cspec.id in cmd_before:
+                lines += cmd_before[cspec.id]
             lines.extend(_render_command(cspec, slots, list_style, where))
-        lines += raw_after
+            if cspec.id and cspec.id in cmd_after:
+                lines += cmd_after[cspec.id]
+        lines += ga
+
+    if unresolved:
+        lines.append("")
+        for a in unresolved:
+            lines.append(
+                f"# [siliconforge] hook anchor '{a}' matched no group or command id "
+                f"in stage '{flow.stage}' — not injected"
+            )
 
     if tool.script.epilogue:
         lines.append("")

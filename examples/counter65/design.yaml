@@ -18,14 +18,20 @@ design:
 vars:
   # TSMC 65nm std-cell PDK, as seen INSIDE the container (/mnt/eda -> /media/shaheer/tools).
   PDK: /mnt/eda/pdk/65nm/stdcell
+  # GDS-out layer map (Innovus streamOut). Container path.
+  gds_map: /mnt/eda/pdk/65nm/stdcell/map/PRTF_EDI_N65_gdsout_6X1Z1U.24a.map
 
 libraries:
   - name: tc # typical corner (tcbn65gplustc = 1.0V/25C typical)
     search_paths: ["${PDK}/lib"]
-    timing_libs: [tcbn65gplustc.lib]
-    # Physical views (used from floorplan onward by Innovus)
-    tech_lef: "${PDK}/lef/PRTF_EDI_N65_9M_6X1Z1U_RDL.24a.tlef"
-    lef_files: ["${PDK}/lef/tcbn65gplus_9lmT2.lef"]
+    # Full path: Genus accepts it, and Innovus create_library_set -timing needs it.
+    timing_libs: ["${PDK}/lib/tcbn65gplustc.lib"]
+    # Physical views (Innovus). tcbn65gplus_9lmT2.lef is a COMBINED LEF (tech
+    # layers/vias + the 855 std-cell macros), so it is used alone — adding the
+    # separate PRTF tech LEF would duplicate every via (IMPLF-223). A cells-only
+    # LEF + the PRTF tech LEF would be the alternative if one existed.
+    tech_lef: "${PDK}/lef/tcbn65gplus_9lmT2.lef"
+    lef_files: []
     qrc_tech: "${PDK}/qrc/qrcTechFile_typ"
 
 # Execution environment: run tools inside the container via `docker exec`,
@@ -36,6 +42,13 @@ environment:
     shell: csh
   setup:
     - "source /root/.cshrc"
+  # NOTE: Innovus optDesign builds std::locale("en_US"); the container image must
+  # have that locale generated (it is, in eda:latest) or optDesign aborts with
+  # "locale::facet::_S_create_c_locale name not valid". Env vars don't help (the
+  # Cadence wrapper forces LC_ALL=C) — the locale DATA must exist in the image:
+  #   localedef -c -i en_US -f ISO-8859-1 en_US ; localedef -c -i en_US -f UTF-8 en_US.UTF-8
+  # License workaround: run tools with the date faked to 2022-09-01.
+  command_prefix: ["faketime", "2022-09-01"]
 
 flow:
   synthesis:
@@ -43,10 +56,31 @@ flow:
     recipe: balanced
     overrides:
       max_paths: 20
-  # P&R stages are added once tools/innovus.yaml is populated (milestone 2):
-  # floorplan: { tool: innovus }
-  # place:     { tool: innovus }
-  # cts:       { tool: innovus }
-  # route:     { tool: innovus }
+  floorplan: { tool: innovus }
+  place: { tool: innovus }
+  cts: { tool: innovus }
+  route: { tool: innovus }
+
+# DFT / scan for the whole design: Genus stitches scan chains + writes a scandef,
+# Innovus reads it for scan-aware placement + reorder. Set enable:false for plain flops.
+dft:
+  enable: true
+  scan_style: muxed_scan
+  scan_enable_port: scan_en
+  reorder: true
+
+# Tcl hooks: inject Tcl anywhere. Anchor before/after a group OR a command id;
+# {slots} are substituted. (These examples are comments — replace with real Tcl.)
+hooks:
+  - stage: synthesis
+    tool: genus
+    after: library # a command id in genus.yaml (set_db library ...)
+    lines:
+      - "# [hook] timing libraries loaded for {top}"
+  - stage: floorplan
+    tool: innovus
+    before: powerplan # a group name
+    lines:
+      - "# [hook] about to build the PG grid"
 
 runs_dir: runs

@@ -1,0 +1,176 @@
+# ============================================================================
+# SiliconForge tool definition: CADENCE INNOVUS (place & route)
+# ----------------------------------------------------------------------------
+# Fills the SAME tool-agnostic P&R flows as Fusion Compiler (floorplan, place,
+# cts, route) with real Innovus 20.1 commands (verified against the installed
+# Text Command Reference). Handoff is file/DB based:
+#   floorplan reads the Genus netlist + LEF/Liberty/QRC via init_design globals
+#   and a single-corner MMMC; each stage saveDesign's an .enc that the next
+#   stage restoreDesign's.
+#
+# Editable data — adjust commands/args/PG/layers to your PDK here or in the GUI.
+# Commands were brought up on a real Innovus + TSMC 65nm; finer options (PG
+# rings/stripes, GDS units) may need per-PDK tuning.
+# ============================================================================
+tool: innovus
+display_name: Cadence Innovus
+vendor: cadence
+language: tcl
+version_note: "Innovus 20.1 (init_design globals + MMMC / place_opt_design / ccopt_design / routeDesign)"
+
+formatting:
+  list_style: tcl_braces
+
+script:
+  epilogue: [exit] # -files sources the script; exit leaves the shell
+
+launch:
+  executable: innovus
+  args: ["-no_gui", "-files", "{script}", "-log", "innovus.log"]
+  # Innovus can exit 0 even after a fatal script error; catch the marker.
+  error_patterns: ['\*\*ERROR']
+
+stages:
+  # -------------------------------------------------------------- FLOORPLAN
+  floorplan:
+    groups:
+      open:
+        # Single-corner (tc) MMMC, coded inline before init_design.
+        - { cmd: create_library_set, args: [-name, ls_tc, -timing, "{timing_libs}"] }
+        - id: rc_corner
+          cmd: create_rc_corner
+          args: [-name, rc_typ, -qx_tech_file, "{qrc_tech}"]
+          when: "{qrc_tech}"
+        - { cmd: create_delay_corner, args: [-name, dc_tc, -library_set, ls_tc, -rc_corner, rc_typ] }
+        - id: constraint_mode
+          cmd: create_constraint_mode
+          args: [-name, func, -sdc_files, "{sdc_files}"]
+          when: "{sdc_files}"
+        - { cmd: create_analysis_view, args: [-name, view_tc, -constraint_mode, func, -delay_corner, dc_tc] }
+        # init_design globals: LEF list (tech + cells), netlist, top, PG nets.
+        - { cmd: set, args: [init_lef_file, "[concat", "{tech_lef}", "{lef_files}", "]"] }
+        - { cmd: set, args: [init_verilog, "{netlist_in}"] }
+        - { cmd: set, args: [init_top_cell, "{top}"] }
+        - { cmd: set, args: [init_design_settop, 1] }
+        - { cmd: set, args: [init_pwr_net, VDD] }
+        - { cmd: set, args: [init_gnd_net, VSS] }
+        # {{view_tc}} -> literal Tcl list {view_tc} (the active analysis view).
+        - { cmd: init_design, args: [-setup, "{{view_tc}}", -hold, "{{view_tc}}"] }
+        # DFT: load the scan chain definition from synthesis (scan-aware P&R).
+        - { cmd: defIn, args: ["{scandef_in}"], when: "{scandef_in}" }
+        - { cmd: setDesignMode, args: [-process, "{process_node}", -flowEffort, standard] }
+      init:
+        - cmd: floorPlan
+          args: [-r, 1.0, "{core_utilization}", "{core_offset}", "{core_offset}", "{core_offset}", "{core_offset}"]
+          note: "floorPlan -r <aspect> <util> <L> <B> <R> <T>"
+        - cmd: assignIoPins
+          args: [-pin, "*"]
+          note: "Place all I/O pins on the die boundary (needed for clock/signal routing)"
+      mv:
+        - id: voltage_area
+          cmd: create_voltage_area
+          args: [-name, "{item}", -power_domain, "{item}"]
+          foreach: voltage_areas
+          when: "{voltage_areas}"
+      powerplan:
+        - { cmd: globalNetConnect, args: [VDD, -type, pgpin, -pin, VDD, -inst, "*", -verbose] }
+        - { cmd: globalNetConnect, args: [VSS, -type, pgpin, -pin, VSS, -inst, "*", -verbose] }
+        - { cmd: globalNetConnect, args: [VDD, -type, tiehi] }
+        - { cmd: globalNetConnect, args: [VSS, -type, tielo] }
+        - { cmd: sroute, args: [-nets, "{VDD VSS}"], note: "Follow-pin std-cell rails; add rings/stripes per PDK" }
+      report:
+        - { cmd: check_mv_design, args: [-type, all, ">", "{rpt.mv_check}"], when: "{upf_files}" }
+      save:
+        - { cmd: saveDesign, args: ["{out.db}"] }
+
+  # ------------------------------------------------------------------ PLACE
+  place:
+    groups:
+      open:
+        # saveDesign wrote <name> + <name>.dat/; restoreDesign reads the .dat dir.
+        - { cmd: restoreDesign, args: ["{db_in}.dat", "{top}"] }
+      place:
+        - cmd: setPlaceMode
+          args: [-congEffort, high, -timingDriven, 1, -clkGateAware, 1, -placeIOPins, 1]
+          note: "Placement mode (from a real 65nm flow); -placeIOPins also snaps I/O pins"
+        - { cmd: place_opt_design, note: "Global place + legalize + pre-CTS optimize" }
+        # DFT: reorder scan chains to the placed order (shortens scan routes).
+        - { cmd: scanReorder, when: "{scan_reorder}" }
+      mv:
+        - { cmd: checkPlace, when: "{upf_files}" }
+      report:
+        - { cmd: report_timing, args: [">", "{rpt.global_timing}"] }
+        - { cmd: reportCongestion, args: [-overflow, ">", "{rpt.congestion}"] }
+      save:
+        - { cmd: saveDesign, args: ["{out.db}"] }
+
+  # -------------------------------------------------------------------- CTS
+  cts:
+    groups:
+      open:
+        # saveDesign wrote <name> + <name>.dat/; restoreDesign reads the .dat dir.
+        - { cmd: restoreDesign, args: ["{db_in}.dat", "{top}"] }
+      cts:
+        - { cmd: ccopt_design, note: "Clock tree synthesis + optimization" }
+      report:
+        - { cmd: report_timing, args: [">", "{rpt.global_timing}"] }
+        - { cmd: report_clock_timing, args: [-type, summary, ">", "{rpt.clock_qor}"] }
+      save:
+        - { cmd: saveDesign, args: ["{out.db}"] }
+
+  # ------------------------------------------------------------------ ROUTE
+  route:
+    groups:
+      open:
+        # saveDesign wrote <name> + <name>.dat/; restoreDesign reads the .dat dir.
+        - { cmd: restoreDesign, args: ["{db_in}.dat", "{top}"] }
+      route:
+        - cmd: setNanoRouteMode
+          args: [-routeWithTimingDriven, 1, -routeTopRoutingLayer, "{route_top_layer}",
+                 -routeBottomRoutingLayer, "{route_bottom_layer}"]
+        - { cmd: routeDesign, args: [-globalDetail, -viaOpt, -wireOpt], note: "NanoRoute global+detail" }
+        # Post-route opt uses SI-aware optimization, which requires OCV timing mode.
+        - { cmd: setAnalysisMode, args: [-analysisType, onChipVariation, -cppr, both] }
+        - { cmd: optDesign, args: [-postRoute, -setup, -hold] }
+      finish:
+        - { cmd: verifyConnectivity, args: [-type, all] }
+      report:
+        - { cmd: report_timing, args: [">", "{rpt.global_timing}"] }
+        - { cmd: verify_drc, args: [">", "{rpt.drc}"] }
+      write:
+        - { cmd: saveDesign, args: ["{out.db}"] }
+        - { cmd: saveNetlist, args: ["{out.netlist}"] }
+        - { cmd: defOut, args: ["{out.def}"] }
+        - id: gds
+          cmd: streamOut
+          args: ["{out.gds}", -mapFile, "{gds_map}", -units, 1000, -mode, ALL]
+          when: "{gds_map}"
+          note: "GDS out; needs the PDK layer map (gds_map in design vars)"
+
+# ---------------------------------------------------------------------------
+# Metric extraction — first capture group = value. Innovus reports slack in ns.
+# Patterns are first guesses; verified/tightened against real report output
+# during bring-up (per stage).
+# ---------------------------------------------------------------------------
+metrics:
+  worst_slack_ns:
+    from: rpt.global_timing
+    pattern: 'Slack Time\s+(-?[\d.]+)'
+    unit: ns
+  clock_skew_ns:
+    from: rpt.clock_qor
+    # report_clock_timing -type summary: the "Maximum skew" rows carry two floats
+    # (skew, latency)+edge; latency sections carry only one. First = max skew.
+    pattern: '^\s+([\d.]+)\s+-?[\d.]+\s+[rf]\b'
+    unit: ns
+  drc_violations:
+    from: rpt.drc
+    # verify_drc summary: "Verification Complete : <N> Viols." (avoid matching the
+    # per-sub-area coordinates like {46.080 ...} which precede the total).
+    pattern: 'Verification Complete\s*:\s*(\d+)\s+Viol'
+  congestion_overflow:
+    from: rpt.congestion
+    pattern: '[Oo]verflow\D*(\d+)'
+  mv_violations:
+    from: rpt.mv_check
+    pattern: '(\d+)\s+violation'
